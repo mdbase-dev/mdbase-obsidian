@@ -72,8 +72,25 @@ function compareWhere(
   return typeof left === "string" && typeof right === "string" && predicate(left, right);
 }
 
+// A schema condition is reused across the notes in a collection scan.
+const wherePatterns = new WeakMap<Record<string, unknown>, { source: string; regex: RegExp | null }>();
+
+function matchesWherePattern(condition: Record<string, unknown>, source: string, value: string): boolean {
+  const cached = wherePatterns.get(condition);
+  if (cached?.source === source) return cached.regex?.test(value) ?? false;
+  let regex: RegExp | null = null;
+  try {
+    regex = new RegExp(source.replace(/\\\\/g, "\\"));
+  } catch {
+    // An invalid pattern never matches.
+  }
+  wherePatterns.set(condition, { source, regex });
+  return regex?.test(value) ?? false;
+}
+
 function matchesWhereOperator(
   selected: { present: boolean; value: unknown },
+  condition: Record<string, unknown>,
   operator: string,
   expected: unknown,
   specVersion: string,
@@ -120,12 +137,8 @@ function matchesWhereOperator(
       return typeof selected.value === "string" && typeof expected === "string"
         && selected.value.endsWith(expected);
     case "matches":
-      try {
-        return typeof selected.value === "string" && typeof expected === "string"
-          && new RegExp(expected.replace(/\\\\/g, "\\")).test(selected.value);
-      } catch {
-        return false;
-      }
+      return typeof selected.value === "string" && typeof expected === "string"
+        && matchesWherePattern(condition, expected, selected.value);
     default:
       return false;
   }
@@ -156,7 +169,7 @@ function matchesStructuredWhere(
       continue;
     }
     for (const [operator, expected] of Object.entries(condition)) {
-      if (!matchesWhereOperator(selected, operator, expected, specVersion)) return false;
+      if (!matchesWhereOperator(selected, condition, operator, expected, specVersion)) return false;
     }
   }
   return true;
