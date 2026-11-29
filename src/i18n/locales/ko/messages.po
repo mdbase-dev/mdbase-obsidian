@@ -3499,6 +3499,10 @@ msgid "Sync settings"
 msgstr "동기화 설정"
 
 #: src/sync/words.ts
+msgid "Sync status unavailable"
+msgstr "동기화 상태를 확인할 수 없음"
+
+#: src/sync/words.ts
 msgid "Sync stopped"
 msgstr "동기화 중지됨"
 
@@ -3845,6 +3849,10 @@ msgstr "이 보관함에는 {local, plural, other {파일 #개}}, “{name}”�
 #: src/sync/words.ts
 msgid "This vault is an mdbase collection on this computer only."
 msgstr "이 보관함은 이 컴퓨터에만 있는 mdbase 컬렉션입니다."
+
+#: src/sync/words.ts
+msgid "This vault is configured to sync through the mdbase daemon. Obsidian cannot read its current status. Check with mdbase status."
+msgstr "이 보관함은 mdbase 데몬을 통해 동기화하도록 설정되어 있습니다. Obsidian에서 현재 상태를 읽을 수 없습니다. mdbase status 명령으로 확인하세요."
 
 #: src/sync/words.ts
 msgid "This vault isn't synced."

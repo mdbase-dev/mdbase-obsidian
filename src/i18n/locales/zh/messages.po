@@ -3499,6 +3499,10 @@ msgid "Sync settings"
 msgstr "同步设置"
 
 #: src/sync/words.ts
+msgid "Sync status unavailable"
+msgstr "无法获取同步状态"
+
+#: src/sync/words.ts
 msgid "Sync stopped"
 msgstr "同步已停止"
 
@@ -3845,6 +3849,10 @@ msgstr "此仓库有 {local, plural, other {# 个文件}}，“{name}”有 {rem
 #: src/sync/words.ts
 msgid "This vault is an mdbase collection on this computer only."
 msgstr "此仓库仅是此电脑上的 mdbase 集合。"
+
+#: src/sync/words.ts
+msgid "This vault is configured to sync through the mdbase daemon. Obsidian cannot read its current status. Check with mdbase status."
+msgstr "此仓库已配置为通过 mdbase 守护进程同步。Obsidian 无法读取当前状态。请运行 mdbase status 查看。"
 
 #: src/sync/words.ts
 msgid "This vault isn't synced."

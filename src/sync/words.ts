@@ -208,6 +208,7 @@ export function summarize(s: SyncSnapshot): SyncSummary {
     return { label, detail, tone: problem ? "problem" : checking ? "busy" : ready ? "ok" : "quiet", syncing: ready || problem };
   }
   if (s.daemon === "checking") return off(t`Checking sync`, t`Checking mdbase on this computer.`);
+  if (s.daemon === "daemon_status_unknown") return { label: t`Sync status unavailable`, detail: t`This vault is configured to sync through the mdbase daemon. Obsidian cannot read its current status. Check with mdbase status.`, tone: "attention", syncing: true };
   if (s.daemon === "not_installed") return off(t`Sync off`, t`Install the mdbase app to sync this vault.`);
   const wasSyncing = Boolean(s.collection && s.collection.mode !== "local");
   if (s.daemon === "not_running") {

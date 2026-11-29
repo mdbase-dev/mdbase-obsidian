@@ -48,7 +48,7 @@ export interface MergedChange {
   lostValue: unknown;
 }
 
-export type DaemonState = "checking" | "not_installed" | "not_running" | "running" | "error";
+export type DaemonState = "checking" | "daemon_status_unknown" | "not_installed" | "not_running" | "running" | "error";
 export type LinkState = "off" | "connecting" | "open" | "declined" | "failed";
 
 export interface PendingApproval {
@@ -288,6 +288,7 @@ export class SyncController {
 
   private async check(): Promise<void> {
     const vaultPath = this.host.vaultPath();
+    let daemonHosted = false;
     if ((vaultPath || this.mobile) && this.host.createNative) {
       try {
         let marker: unknown = null;
@@ -316,6 +317,7 @@ export class SyncController {
           }
           return;
         }
+        daemonHosted = true;
         const id = (marker as { collection_id?: string }).collection_id;
         if (id) this.lastDesktopCollection = id;
         void this.dropNative();
@@ -338,7 +340,7 @@ export class SyncController {
         : e.reason === "daemon_not_running" || e.code === "unavailable" && !e.authored && /not running/i.test(e.message) ? "not_running" : "error";
       this.closeLink();
       // Keep the last known collection: the vault still syncs once mdbase is back.
-      this.set({ daemon, error: e, status: null, live: null, holds: [], approvals: [] });
+      this.set({ daemon: daemonHosted ? "daemon_status_unknown" : daemon, error: e, status: null, live: null, holds: [], approvals: [] });
       return;
     }
     const found = vaultPath ? vaultCollection(status, vaultPath) : null;
@@ -355,7 +357,7 @@ export class SyncController {
     else if (this.snapshotValue.link !== "open") holds = await this.cliHolds(collection);
     const approvals = collection?.notices.some((n) => n.code === "devices_waiting_for_approval")
       ? await this.pendingApprovals(collection.id) : [];
-    this.set({ daemon: "running", error: signInPatch.error ?? null, status, collection, prefix: found?.prefix ?? "", holds, approvals, ...signInPatch });
+    this.set({ daemon: daemonHosted && !found ? "daemon_status_unknown" : "running", error: signInPatch.error ?? null, status, collection, prefix: found?.prefix ?? "", holds, approvals, ...signInPatch });
     // Keep the link through transitional states; only a stopped collection drops it.
     if (collection && collection.mode !== "local" && collection.state !== "failed" && collection.state !== "unavailable") void this.ensureLink(collection, found?.prefix ?? "");
     else this.closeLink();
