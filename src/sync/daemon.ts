@@ -190,10 +190,10 @@ export async function readLinkFiles(): Promise<LinkFiles> {
   const identity = await read("daemon.json");
   const link = await read("local-link.json");
   const hex64 = (value: unknown) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
-  if (typeof identity.device !== "string" || !hex64(identity.noise_pk) || !Number.isInteger(link.port) || !hex64(link.token)) {
+  if (!identity || !link || typeof identity.device !== "string" || !hex64(identity.noise_pk) || typeof link.port !== "number" || !Number.isInteger(link.port) || link.port < 1 || link.port > 65535 || !hex64(link.token)) {
     throw new MdbaseError("internal", t`mdbase's connection files on this computer are incomplete. Restart the mdbase app.`, undefined, true);
   }
-  return { port: link.port as number, token: link.token as string, device: identity.device, noisePk: identity.noise_pk as string };
+  return { port: link.port, token: link.token as string, device: identity.device, noisePk: identity.noise_pk as string };
 }
 
 export interface RunOptions {
@@ -228,6 +228,10 @@ export class MdbaseCli {
           if (code === "ENOENT" || code === "EACCES") reject(new MdbaseError("not_found", t`The mdbase app isn't installed on this computer.`, "not_installed", true));
           else if ((error as { killed?: boolean }).killed) reject(new MdbaseError("timeout", t`mdbase took too long to answer.`, undefined, true));
           else reject(new MdbaseError("internal", String(stderr).trim().replace(/^error:\s*/, "") || error.message));
+          return;
+        }
+        if (text && value === undefined) {
+          reject(new MdbaseError("internal", t`mdbase reported a problem.`, undefined, true));
           return;
         }
         resolve((value ?? {}) as T);

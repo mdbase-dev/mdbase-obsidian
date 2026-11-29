@@ -1825,3 +1825,33 @@ for (const seed of [170, 231]) {
     assert.equal(active, 0);
   });
 }
+
+test("guarded creates retain exact note bytes through a second mirror pass", async t => {
+  const f = fixture(t);
+  const documents = ["", "---\ntitle: [broken\n---\n", "\uFEFF---\r\ntitle: café\r\n---\r\n🙂\r\n", "---\ntitle: 東京\n---\n"];
+  let seed = 257;
+  for (let i = documents.length - 1; i > 0; i--) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    const j = seed % (i + 1);
+    [documents[i], documents[j]] = [documents[j], documents[i]];
+  }
+  const notes = documents.map((doc, i) => ({ path: `研究/📝/café-${i}.md`, doc }));
+  const writeFile = async (path, content) => {
+    f.put(path, content);
+    return new TFile(path);
+  };
+  for (const note of notes) {
+    assert.ok(await f.native.createRecord(note.path, note.doc, writeFile));
+    assert.equal(await f.native.createRecord(note.path, "duplicate", writeFile), null);
+  }
+  for (let pass = 0; pass < 2; pass++) {
+    assert.equal(await f.pass(), true);
+    for (const note of notes) {
+      assert.equal(f.remote.get(note.path)?.document, note.doc, note.path);
+      assert.equal(f.read(note.path), note.doc);
+      assert.equal(f.native.data.paths[note.path].hash, digest(note.doc));
+      assert.equal(f.remote.get(note.path).revision, "created");
+    }
+    assert.deepEqual(f.native.view().conflicts, []);
+  }
+});

@@ -308,7 +308,7 @@ export default class MdbasePlugin extends Plugin {
 
   async loadSettings(): Promise<void> {
     const stored = (await this.loadData()) as (Partial<MdbasePluginSettings> & { mirrorProfile?: { name?: unknown; collectionId?: unknown } | null }) | null;
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, stored);
+    this.settings = { ...DEFAULT_SETTINGS, typeDrafts: {}, archivedTypeDrafts: [], ...stored };
     // The earlier Connect sync kept a mirror profile here. That sync has been
     // replaced; remember only which collection it was, to guide setup.
     const legacy = stored?.mirrorProfile;
@@ -316,15 +316,18 @@ export default class MdbasePlugin extends Plugin {
       this.settings.legacyConnect = { name: typeof legacy.name === "string" ? legacy.name : "your collection", collectionId: legacy.collectionId };
     }
     const settings = this.settings as unknown as Record<string, unknown>;
-    if (LEGACY_SYNC_KEYS.some((key) => key in settings)) {
-      for (const key of LEGACY_SYNC_KEYS) delete settings[key];
-      await this.saveSettings();
+    for (const key of ["validateOnSave", "validateOnOpen", "showNoticeOnSave", "interopEnabled", "linkSuggestions"] as const) {
+      if (typeof this.settings[key] !== "boolean") this.settings[key] = DEFAULT_SETTINGS[key];
     }
     if (typeof this.settings.mdbaseAppPath !== "string") this.settings.mdbaseAppPath = "";
     if (!this.settings.typeDrafts || typeof this.settings.typeDrafts !== "object" || Array.isArray(this.settings.typeDrafts)) {
       this.settings.typeDrafts = {};
     }
     this.settings.archivedTypeDrafts = Array.isArray(this.settings.archivedTypeDrafts) ? this.settings.archivedTypeDrafts : [];
+    if (LEGACY_SYNC_KEYS.some((key) => key in settings)) {
+      for (const key of LEGACY_SYNC_KEYS) delete settings[key];
+      await this.saveSettings();
+    }
   }
 
   async saveSettings(): Promise<void> {
