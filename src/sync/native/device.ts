@@ -56,6 +56,19 @@ export interface CollectionInclusion {
   maxSize?: number;
 }
 
+// The same configured folders are compared against every attachment in a pass.
+const folderPrefixes = new Map<string, string>();
+
+function folderPrefix(folder: string): string {
+  const cached = folderPrefixes.get(folder);
+  if (cached !== undefined) return cached;
+  const normalized = normalizeFolder(folder);
+  const prefix = normalized && `${key(normalized)}/`;
+  if (folderPrefixes.size >= 256) folderPrefixes.clear();
+  folderPrefixes.set(folder, prefix);
+  return prefix;
+}
+
 /**
  * Whether the collection's policy leaves this file out, as Connect decides it
  * (core plan/resources.rs `excluded`). Notes and definitions are never affected.
@@ -66,7 +79,7 @@ export function collectionExcludes(p: string, kind: PathKind, inclusion: Collect
   if (!inclusion.include.includes(mediaClass(p))) return true;
   if (typeof inclusion.maxSize === "number" && typeof size === "number" && size > inclusion.maxSize) return true;
   const k = key(p);
-  return (inclusion.exclude ?? []).some((f) => { const n = normalizeFolder(f); return !!n && k.startsWith(`${key(n)}/`); });
+  return (inclusion.exclude ?? []).some((f) => { const prefix = folderPrefix(f); return !!prefix && k.startsWith(prefix); });
 }
 
 export function validInclusion(v: unknown): v is CollectionInclusion {
