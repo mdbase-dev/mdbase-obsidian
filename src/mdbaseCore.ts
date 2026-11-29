@@ -150,10 +150,7 @@ export function resolveJsonPointer(document: unknown, pointer: string): unknown 
   if (!pointer) return document;
   if (!pointer.startsWith("/")) return undefined;
   let current = document;
-  let start = 1;
-  while (true) {
-    const slash = pointer.indexOf("/", start);
-    const rawSegment = pointer.slice(start, slash < 0 ? undefined : slash);
+  for (const rawSegment of pointer.slice(1).split("/")) {
     const segment = rawSegment.includes("~")
       ? rawSegment.replace(/~1/g, "/").replace(/~0/g, "~")
       : rawSegment;
@@ -166,9 +163,8 @@ export function resolveJsonPointer(document: unknown, pointer: string): unknown 
     } else {
       return undefined;
     }
-    if (slash < 0) return current;
-    start = slash + 1;
   }
+  return current;
 }
 
 export function parseFrontmatter(content: string): FrontmatterParse {

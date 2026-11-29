@@ -72,7 +72,7 @@ function compareWhere(
   return typeof left === "string" && typeof right === "string" && predicate(left, right);
 }
 
-// A schema condition is reused across the notes in a collection scan.
+// Keep one flagless regex per live condition and check its source on every lookup.
 const wherePatterns = new WeakMap<Record<string, unknown>, { source: string; regex: RegExp | null }>();
 
 function matchesWherePattern(condition: Record<string, unknown>, source: string, value: string): boolean {

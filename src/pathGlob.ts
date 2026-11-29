@@ -3,6 +3,7 @@ type CompiledSegment = string | SegmentToken[];
 // Type and exclusion rules reuse the same patterns across a vault scan.
 const compiledPatterns = new Map<string, CompiledSegment[]>();
 const maxCachedPatterns = 256;
+const maxCachedPatternLength = 4096;
 
 /**
  * Portable mdbase path globs (spec Chapter 02, "Path Globs").
@@ -17,8 +18,11 @@ export function portableGlobMatch(pattern: string, path: string): boolean {
   if (!compiled) {
     compiled = pattern.split("/").map((part) =>
       part === "**" || !/[?*[]/.test(part) ? part : segmentTokens([...part]));
-    if (compiledPatterns.size >= maxCachedPatterns) compiledPatterns.clear();
-    compiledPatterns.set(pattern, compiled);
+    // Large patterns still match, but their tokens are released after the call.
+    if (pattern.length <= maxCachedPatternLength) {
+      if (compiledPatterns.size >= maxCachedPatterns) compiledPatterns.clear();
+      compiledPatterns.set(pattern, compiled);
+    }
   }
   return matchComponents(path.split("/"), compiled);
 }
