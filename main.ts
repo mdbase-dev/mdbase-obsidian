@@ -399,7 +399,7 @@ export default class MdbasePlugin extends Plugin {
     model: TypeEditorModel,
     existingPath: string | null,
     expectedSourceRevision?: string,
-  ): Promise<TFile> {
+  ): Promise<{ path: string; sourceRevision: string }> {
     const config = await loadMdbaseConfig(this.app.vault);
     if (!config) throw new Error(t`No mdbase.yaml found.`);
     if (!config.spec_version.startsWith("0.3.")) {
@@ -418,6 +418,8 @@ export default class MdbasePlugin extends Plugin {
       existing,
       expectedSourceRevision,
     );
+    await this.clearTypeDraft(existingPath);
+    if (existingPath !== saved.path) await this.clearTypeDraft(saved.path);
     this.refreshWorkspaceViews(true);
     return saved;
   }
@@ -1073,7 +1075,7 @@ export default class MdbasePlugin extends Plugin {
     model: TypeEditorModel,
     existingFile: TFile | null,
     expectedSourceRevision?: string,
-  ): Promise<TFile> {
+  ): Promise<{ path: string; sourceRevision: string }> {
     const typeName = model.name.trim();
     if (!typeName) {
       throw new Error(t`Type name is required.`);
@@ -1098,7 +1100,7 @@ export default class MdbasePlugin extends Plugin {
 
       const created = await this.app.vault.create(defaultTargetPath, content);
       this.invalidateSchemaCache();
-      return created;
+      return { path: created.path, sourceRevision: sourceRevision(content) };
     }
 
     const originalPath = existingFile.path;
@@ -1131,7 +1133,7 @@ export default class MdbasePlugin extends Plugin {
 
       await this.app.vault.modify(updatedFile, content);
       this.invalidateSchemaCache();
-      return updatedFile;
+      return { path: updatedFile.path, sourceRevision: sourceRevision(content) };
     } catch (error) {
       try {
         const current = this.app.vault.getAbstractFileByPath(renamed ? targetPath : originalPath);

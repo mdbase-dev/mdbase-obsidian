@@ -1,5 +1,5 @@
 import { formatNumber } from "../i18n/runtime";
-import type { App, TFile } from "obsidian";
+import type { App } from "obsidian";
 import type { SyncController } from "../sync/controller";
 import type {
   CollectionRecord,
@@ -25,7 +25,7 @@ export interface MdbaseWorkspaceHost {
   vaultTopLevelEntries(): string[];
   loadWorkspaceSchema(forceReload?: boolean): Promise<MdbaseWorkspaceSchema | null>;
   loadTypeModel(path: string): Promise<TypeEditorModel>;
-  saveTypeModel(model: TypeEditorModel, existingPath: string | null, expectedSourceRevision?: string): Promise<TFile>;
+  saveTypeModel(model: TypeEditorModel, existingPath: string | null, expectedSourceRevision?: string): Promise<{ path: string; sourceRevision: string }>;
   loadTypeDraft(path: string | null): StoredTypeDraft | null;
   saveTypeDraft(draft: StoredTypeDraft): Promise<void>;
   clearTypeDraft(path: string | null): Promise<void>;
