@@ -31,6 +31,11 @@ function canonicalJson(value: unknown): string {
   return JSON.stringify(value);
 }
 
+function equalsWhereValue(left: unknown, right: unknown): boolean {
+  if (typeof left === "string" && typeof right === "string") return left === right;
+  return canonicalJson(left) === canonicalJson(right);
+}
+
 function getWhereField(
   frontmatter: Record<string, unknown>,
   path: string,
@@ -73,13 +78,12 @@ function matchesWhereOperator(
   expected: unknown,
   specVersion: string,
 ): boolean {
-  const equals = (left: unknown, right: unknown) => canonicalJson(left) === canonicalJson(right);
   switch (operator) {
     case "eq":
     case "const":
-      return selected.present && selected.value != null && equals(selected.value, expected);
+      return selected.present && selected.value != null && equalsWhereValue(selected.value, expected);
     case "neq":
-      return selected.present && selected.value != null && !equals(selected.value, expected);
+      return selected.present && selected.value != null && !equalsWhereValue(selected.value, expected);
     case "gt":
       return compareWhere(selected.value, expected, (left, right) => left > right);
     case "gte":
@@ -96,17 +100,17 @@ function matchesWhereOperator(
           : !selected.present || selected.value == null;
     case "contains":
       return Array.isArray(selected.value)
-        ? selected.value.some((entry) => equals(entry, expected))
+        ? selected.value.some((entry) => equalsWhereValue(entry, expected))
         : typeof selected.value === "string" && selected.value.includes(String(expected));
     case "containsAll":
       if (!Array.isArray(selected.value) || !Array.isArray(expected)) return false;
-      return expected.every((wanted) => (selected.value as unknown[]).some((entry) => equals(entry, wanted)));
+      return expected.every((wanted) => (selected.value as unknown[]).some((entry) => equalsWhereValue(entry, wanted)));
     case "containsAny":
       if (!Array.isArray(selected.value) || !Array.isArray(expected)) return false;
-      return expected.some((wanted) => (selected.value as unknown[]).some((entry) => equals(entry, wanted)));
+      return expected.some((wanted) => (selected.value as unknown[]).some((entry) => equalsWhereValue(entry, wanted)));
     case "in":
       return selected.value != null && Array.isArray(expected)
-        && expected.some((entry) => equals(entry, selected.value));
+        && expected.some((entry) => equalsWhereValue(entry, selected.value));
     case "startsWith":
     case "starts_with":
       return typeof selected.value === "string" && typeof expected === "string"
@@ -148,7 +152,7 @@ function matchesStructuredWhere(
   for (const [field, condition] of Object.entries(where)) {
     const selected = getWhereField(frontmatter, field);
     if (!isRecord(condition)) {
-      if (!selected.present || canonicalJson(selected.value) !== canonicalJson(condition)) return false;
+      if (!selected.present || !equalsWhereValue(selected.value, condition)) return false;
       continue;
     }
     for (const [operator, expected] of Object.entries(condition)) {
