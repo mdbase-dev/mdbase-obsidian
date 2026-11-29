@@ -104,6 +104,25 @@ test("v0.2 TaskNotes contains match works before migration", () => {
   assert.deepEqual(getTypesForFile("a.md", { tags: ["inbox"] }, config, types), []);
 });
 
+test("structured regex matches follow edits to the same condition", () => {
+  const config: MdbaseConfig = {
+    spec_version: "0.3.0",
+    settings: { types_folder: "_types", explicit_type_keys: ["type"], exclude: [] },
+  };
+  const condition = { matches: "^a$" };
+  const types = new Map<string, MdbaseTypeDef>([
+    ["letter", { name: "letter", filePath: "_types/letter.md", fields: {}, match: { where: { value: condition } } }],
+  ]);
+  const match = (value: string) => getTypesForFile("a.md", { value }, config, types);
+  assert.deepEqual(match("a"), ["letter"]);
+  condition.matches = "[";
+  assert.deepEqual(match("a"), []);
+  assert.deepEqual(match("a"), []);
+  condition.matches = "^b$";
+  assert.deepEqual(match("a"), []);
+  assert.deepEqual(match("b"), ["letter"]);
+});
+
 test("migration analysis converts TaskNotes semantics and never proposes record rewrites", async () => {
   const vault = await collectionVault();
   const recordBefore = vault.read("records/unchanged.md");
