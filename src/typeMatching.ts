@@ -35,6 +35,10 @@ function getWhereField(
   frontmatter: Record<string, unknown>,
   path: string,
 ): { present: boolean; value: unknown } {
+  if (path && !path.includes(".") && !path.endsWith("[]")) {
+    const present = isRecord(frontmatter) && Object.prototype.hasOwnProperty.call(frontmatter, path) === true;
+    return { present, value: present ? frontmatter[path] : undefined };
+  }
   let current: unknown[] = [frontmatter];
   for (const segment of path.split(".").filter(Boolean)) {
     const expandArray = segment.endsWith("[]");
