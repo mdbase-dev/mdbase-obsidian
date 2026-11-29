@@ -23,6 +23,16 @@ test("layout follows mdbase.yaml settings and ignores malformed ones", () => {
   assert.deepEqual(layoutFromConfig({ settings: { types_folder: 3, record_extensions: "md", exclude: [1] } }), DEFAULT_LAYOUT);
   assert.deepEqual(layoutFromConfig(null), DEFAULT_LAYOUT);
 });
+test("built-in exclusions recognize complete slash-delimited segments", () => {
+  for (const path of ["node_modules", "Notes/node_modules", "Notes//.draft", "Notes/../a.md"]) {
+    assert.equal(classifyPath(path, DEFAULT_LAYOUT), "excluded", path);
+  }
+  for (const path of ["Notes/node_modules.md", "Notes/pre.node_modules.md", "Notes/node_modules-old/a.md"]) {
+    assert.equal(classifyPath(path, DEFAULT_LAYOUT), "record", path);
+  }
+  assert.equal(classifyPath("Notes/node_modules\n", DEFAULT_LAYOUT), "file");
+  assert.equal(classifyPath("_types/node_modules/.draft.md", DEFAULT_LAYOUT), "resource");
+});
 test("exclude globs match whole paths with spec 02 semantics", () => {
   const yes = [["*.tmp", "a.tmp"], ["drafts/**", "drafts/a/b.md"], ["**/x.md", "x.md"], ["**/x.md", "a/b/x.md"], ["a/?.md", "a/b.md"], ["[a-c]*.md", "b1.md"], ["[!a]*.md", "b.md"], ["_types", "_types"]];
   const no = [["*.tmp", "a/b.tmp"], ["drafts/**", "draftsx/a.md"], ["a/?.md", "a/bc.md"], ["[!a]*.md", "a.md"], ["_types", "_types/book.md"], ["a**/b", "a/b"], ["{a,b}.md", "a.md"], ["/a.md", "a.md"]];

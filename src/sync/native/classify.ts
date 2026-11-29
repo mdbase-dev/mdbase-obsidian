@@ -21,6 +21,7 @@ export interface CollectionLayout {
 
 export const CONFIG_PATH = "mdbase.yaml";
 const LOCK_PATHS = ["mdbase.lock.yaml", "mdbase.provisions.yaml"];
+const EXCLUDED_SEGMENT = /(?:^|\/)(?:\.|node_modules(?:\/|$))/;
 
 export const DEFAULT_LAYOUT: CollectionLayout = {
   typesFolder: "_types", contractsFolder: "_contracts", recordExtensions: ["md"], exclude: [],
@@ -52,7 +53,7 @@ export function isResourcePath(p: string, layout: CollectionLayout): boolean {
 }
 
 export function isExcludedPath(p: string, layout: CollectionLayout): boolean {
-  return p.split("/").some(seg => seg.startsWith(".") || seg === "node_modules")
+  return EXCLUDED_SEGMENT.test(p)
     || layout.exclude.some(g => globMatches(g, p));
 }
 
