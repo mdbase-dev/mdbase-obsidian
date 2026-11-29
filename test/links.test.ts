@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { Notice, TFile } from "obsidian";
 import { loadMdbaseConfig } from "../src/collectionConfig";
 import { createLinkedNote } from "../src/createTypedNoteModal";
-import { linkField, linkRows, linkTargets, missingLinkNote, wikilink, type LinkRow } from "../src/links";
+import { linkField, linkRows, linkTargets, missingLinkNote, searchLinkTargets, wikilink, type LinkRow } from "../src/links";
 import { linkTrigger, TypedLinkSuggest } from "../src/linkSuggest";
 import { parseFrontmatter, type CollectionRecord, type MdbaseConfig, type MdbaseIssue, type MdbaseTypeDef } from "../src/mdbaseCore";
 import { NoteLinks } from "../src/noteLinks";
@@ -76,6 +76,18 @@ test("a collection with many types offers the most used and one row for the rest
     [name, { name, fields: {}, filePath: `_types/${name}.md` } as MdbaseTypeDef]));
   const targets = [{ path: "x.md", name: "x", types: ["f"] }, { path: "y.md", name: "y", types: ["f"] }, { path: "z.md", name: "z", types: ["c"] }];
   assert.deepEqual(describe(linkRows(targets, "New", types)), ["+f:New", "+c:New", "+a:New", "+b:New", "+…:New"]);
+});
+
+test("link search preserves word-prefix priority and stable ties", () => {
+  const targets = [
+    { path: "1.md", name: "Atlas of inland places", types: [] },
+    { path: "2.md", name: "Inland Atlas", types: [] },
+    { path: "3.md", name: "Flatland (Land atlas)", types: [] },
+    { path: "4.md", name: "Notes: Land atlas", types: [] },
+    { path: "Land/5.md", name: "Untitled", types: [] },
+  ];
+  assert.deepEqual(searchLinkTargets(targets, "LAND"), [targets[2], targets[3], targets[0], targets[1], targets[4]]);
+  assert.deepEqual(searchLinkTargets(targets, "land atlas"), [targets[1], targets[2], targets[3]]);
 });
 
 test("a frontmatter link names the note when its file is called something else", () => {

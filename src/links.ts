@@ -27,6 +27,7 @@ export type LinkRow =
 
 const NOTE_ROWS = 8;
 const CREATE_ROWS = 4;
+const WORD_SEPARATOR = /[\s\-_.,:;/()]/;
 
 export function displayNameKey(type: MdbaseTypeDef): string {
   return type.display_name_key ?? "title";
@@ -92,22 +93,43 @@ export function linkTargets(
 }
 
 /** Lower is better; null doesn't match. */
-function rank(target: LinkTarget, query: string): number | null {
+function rank(target: LinkTarget, query: string, singleWord: boolean): number | null {
   const name = target.name.toLowerCase();
-  if (name === query) return 0;
-  if (name.startsWith(query)) return 1;
-  if (name.split(/[\s\-_.,:;/()]+/).some((word) => word.startsWith(query))) return 2;
-  if (name.includes(query)) return 3;
+  const first = name.indexOf(query);
+  if (first === 0) return name.length === query.length ? 0 : 1;
+  if (first > 0) {
+    if (singleWord) {
+      // A later occurrence can start a word even if the first one does not.
+      for (let index = first; index >= 0; index = name.indexOf(query, index + 1)) {
+        if (WORD_SEPARATOR.test(name.charAt(index - 1))) return 2;
+      }
+    }
+    return 3;
+  }
   return target.path.toLowerCase().includes(query) ? 4 : null;
 }
 
 /** Notes matching what was typed, best first. `type` keeps only notes of that type. */
 export function searchLinkTargets(targets: readonly LinkTarget[], query: string, type?: string, limit = NOTE_ROWS): LinkTarget[] {
   const lowered = query.trim().toLowerCase();
+  if (!lowered) {
+    if (!type) return targets.slice(0, limit);
+    if (limit <= 0 || !Number.isInteger(limit)) {
+      return targets.filter((target) => target.types.includes(type)).slice(0, limit);
+    }
+    const matches: LinkTarget[] = [];
+    for (const target of targets) {
+      if (!target.types.includes(type)) continue;
+      matches.push(target);
+      if (matches.length === limit) break;
+    }
+    return matches;
+  }
+  const singleWord = !WORD_SEPARATOR.test(lowered);
   const ranked: Array<{ target: LinkTarget; rank: number }> = [];
   for (const target of targets) {
     if (type && !target.types.includes(type)) continue;
-    const score = lowered ? rank(target, lowered) : 0;
+    const score = rank(target, lowered, singleWord);
     if (score !== null) ranked.push({ target, rank: score });
   }
   // `targets` is already in name order, which a stable sort keeps within a rank.
