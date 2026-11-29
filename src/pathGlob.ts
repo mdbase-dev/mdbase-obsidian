@@ -1,3 +1,9 @@
+type CompiledSegment = string | SegmentToken[];
+
+// Type and exclusion rules reuse the same patterns across a vault scan.
+const compiledPatterns = new Map<string, CompiledSegment[]>();
+const maxCachedPatterns = 256;
+
 /**
  * Portable mdbase path globs (spec Chapter 02, "Path Globs").
  *
@@ -7,11 +13,18 @@
  * code points and always covers the complete collection-relative path.
  */
 export function portableGlobMatch(pattern: string, path: string): boolean {
-  return matchComponents(path.split("/"), pattern.split("/"));
+  let compiled = compiledPatterns.get(pattern);
+  if (!compiled) {
+    compiled = pattern.split("/").map((part) =>
+      part === "**" || !/[?*[]/.test(part) ? part : segmentTokens([...part]));
+    if (compiledPatterns.size >= maxCachedPatterns) compiledPatterns.clear();
+    compiledPatterns.set(pattern, compiled);
+  }
+  return matchComponents(path.split("/"), compiled);
 }
 
 /** Retry only the most recent wildcard, not every possible suffix recursively. */
-function matchComponents(path: string[], pattern: string[]): boolean {
+function matchComponents(path: string[], pattern: CompiledSegment[]): boolean {
   let text = 0;
   let token = 0;
   let star = -1;
@@ -38,9 +51,12 @@ interface CharacterClass {
 }
 type SegmentToken = string | CharacterClass;
 
-function matchSegment(value: string, pattern: string): boolean {
+function matchSegment(value: string, tokens: CompiledSegment): boolean {
+  if (typeof tokens === "string") return value === tokens;
+  // Globstar retries can test several directory names against a filename rule.
+  const first = tokens[0];
+  if (typeof first === "string" && first !== "*" && first !== "?" && !value.startsWith(first)) return false;
   const text = [...value];
-  const tokens = segmentTokens([...pattern]);
   let character = 0;
   let token = 0;
   let star = -1;
