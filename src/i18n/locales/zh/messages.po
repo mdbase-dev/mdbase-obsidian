@@ -3088,6 +3088,7 @@ msgstr "已替换"
 msgid "Request access again"
 msgstr "重新请求访问权限"
 
+#: src/createTypedNoteModal.ts
 #: src/workspace/types/contractEditor.ts
 msgid "Required"
 msgstr "必需"

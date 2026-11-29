@@ -90,8 +90,8 @@ export async function createLinkedNote(
 ): Promise<LinkTarget | null> {
   const deferCreateLifecycle = options.deferCreateLifecycle ?? host.collectionOwnsCreateLifecycle?.() ?? false;
   const key = displayNameKey(type);
-  const frontmatter = { ...buildInitialFrontmatter(type, config, { applyLifecycle: !deferCreateLifecycle }), [key]: name };
-  if (!deferCreateLifecycle) applyCreateLifecycle(type, frontmatter, { derivedOnly: true });
+  const frontmatter = { ...buildInitialFrontmatter(type, config, { applyLifecycle: false }), [key]: name };
+  if (!deferCreateLifecycle) applyCreateLifecycle(type, frontmatter);
   const path = options.path ?? await buildUniqueNotePath(
     host.app.vault,
     type,
@@ -115,6 +115,8 @@ export async function createLinkedNote(
 
 export class CreateTypedNoteModal extends Modal {
   private frontmatter: Record<string, unknown>;
+  private readonly defaults: Record<string, unknown>;
+  private readonly lifecycle = { now: new Date(), generatedIds: new WeakMap<object, string>() };
   private inputs = new Map<string, { input: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement; definition: MdbaseFieldDef; error: HTMLElement }>();
   private pathInput: HTMLInputElement;
   private problem: HTMLElement;
@@ -131,14 +133,16 @@ export class CreateTypedNoteModal extends Modal {
     private readonly create: (path: string, frontmatter: Record<string, unknown>) => Promise<void>,
     private readonly options: CreateNoteOptions = {}) {
     super(app);
-    this.frontmatter = buildInitialFrontmatter(type, config, { applyLifecycle: !options.deferCreateLifecycle });
+    this.defaults = buildInitialFrontmatter(type, config, { applyLifecycle: false });
+    this.frontmatter = structuredClone(this.defaults);
+    if (!options.deferCreateLifecycle) applyCreateLifecycle(type, this.frontmatter, this.lifecycle);
   }
 
   onOpen(): void {
     const typeName = this.type.name;
     this.titleEl.setText(t`New ${typeName}`);
     this.contentEl.addClass("mdbase-create-note");
-    const fields = getPromptFields(this.type, this.frontmatter);
+    const fields = getPromptFields(this.type, this.defaults);
     const displayKey = displayNameKey(this.type);
     if (!fields.some(([name]) => name === displayKey) && this.frontmatter[displayKey] == null) {
       fields.unshift([displayKey, this.type.fields[displayKey] ?? { type: "string", description: t`Used for the file name.` }]);
@@ -211,6 +215,7 @@ export class CreateTypedNoteModal extends Modal {
 
   /** Reads the form into the note. Empty required fields are reported only when `report` is set. */
   private readInputs(report = true): boolean {
+    this.frontmatter = structuredClone(this.defaults);
     let valid = true;
     for (const [name, { input, definition, error }] of this.inputs) {
       error.textContent = "";
@@ -229,7 +234,15 @@ export class CreateTypedNoteModal extends Modal {
       }
     }
     if (!this.options.deferCreateLifecycle) {
-      applyCreateLifecycle(this.type, this.frontmatter, { derivedOnly: true });
+      applyCreateLifecycle(this.type, this.frontmatter, this.lifecycle);
+    }
+    if (report) {
+      for (const [name, { definition, error, input }] of this.inputs) {
+        if (definition.required && !input.value.trim() && this.frontmatter[name] == null) {
+          valid = false;
+          error.textContent = t`Required`;
+        }
+      }
     }
     return valid;
   }

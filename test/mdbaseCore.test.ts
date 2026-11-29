@@ -782,3 +782,24 @@ test("v0.3 lifecycle.on_create populates generated fields and omits them from cr
   applyCreateLifecycle(scratch, initial, { derivedOnly: true });
   assert.equal(initial.slug, undefined);
 });
+
+test("guarded create actions evaluate current record fields using CEL boolean semantics", () => {
+  const record: Record<string, unknown> = { title: "Guarded Party", details: { count: 3 }, active: true };
+  const expressions = [
+    "title == 'Guarded Party'",
+    "title != 'Guarded Party'",
+    "active && !(details.count < 3) && present.raw.title",
+    "has(note.details) && raw.details.count >= 4",
+    "title",
+    "invalid(",
+    "unknownFunction(title)",
+    "record.title == 'other' || has(record.match0)",
+  ];
+  applyCreateLifecycle({
+    name: "event", filePath: "_types/event.md", fields: {},
+    lifecycle: { on_create: expressions.map((expression, index) => ({
+      if: expression, set: { [`match${index}`]: { literal: true } },
+    })) },
+  }, record);
+  assert.deepEqual(Object.keys(record).filter(key => key.startsWith("match")), ["match0", "match2", "match7"]);
+});
