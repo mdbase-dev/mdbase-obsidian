@@ -8,6 +8,7 @@ import {
   MdbaseTypeDef,
   formatMarkdown,
   parseFrontmatter,
+  resolveJsonPointer,
 } from "../src/mdbaseCore";
 import {
   ensureCollectionInitialized,
@@ -31,6 +32,13 @@ import {
   getPromptFields,
   normalizeSafeRelativePath,
 } from "../src/noteCreation";
+
+test("JSON pointers preserve empty segments and unescape each segment once", () => {
+  const document = { "": [{ "a/b": { "~1": { "": 42 } } }] };
+  assert.equal(resolveJsonPointer(document, ""), document);
+  assert.equal(resolveJsonPointer(document, "//0/a~1b/~01/"), 42);
+  assert.equal(resolveJsonPointer(document, "//1/a~1b/~01/"), undefined);
+});
 
 test("legacy collection defaults remain format data, independent of the active vault config directory", () => {
   assert.deepEqual(legacyConfig.validationExcludes, ["_types", ".obsidian", ".git", "node_modules", ".trash", ".mdbase"]);
