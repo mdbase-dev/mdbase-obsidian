@@ -39,3 +39,13 @@ test("exclude globs match whole paths with spec 02 semantics", () => {
   for (const [g, p] of yes) assert.equal(globMatches(g, p), true, `${g} ~ ${p}`);
   for (const [g, p] of no) assert.equal(globMatches(g, p), false, `${g} !~ ${p}`);
 });
+
+test("editing a configured exclusion in place uses the new glob", () => {
+  const layout = layoutFromConfig({ settings: { exclude: ["drafts/**"] } });
+  assert.equal(classifyPath("drafts/a.md", layout), "excluded");
+  layout.exclude[0] = "archive/**";
+  assert.equal(classifyPath("drafts/a.md", layout), "record");
+  assert.equal(classifyPath("archive/a.md", layout), "excluded");
+  layout.exclude[0] = "drafts/**";
+  assert.equal(classifyPath("drafts/a.md", layout), "excluded");
+});

@@ -47,3 +47,13 @@ test("portable wildcards retain Unicode, class and whole-component semantics", (
     ["", "", true],
   ] as const) assert.equal(portableGlobMatch(pattern, path), matches, `${pattern} against ${path}`);
 });
+
+test("compiled glob results survive cache turnover", () => {
+  const pattern = "notes/**/task-[0-9].md";
+  assert.equal(portableGlobMatch(pattern, "notes/today/task-1.md"), true);
+  for (let i = 0; i < 256; i++) {
+    assert.equal(portableGlobMatch(`folder-${i}/*.md`, `folder-${i}/a.md`), true);
+  }
+  assert.equal(portableGlobMatch(pattern, "notes/today/task-1.md"), true);
+  assert.equal(portableGlobMatch(pattern, "notes/today/task-a.md"), false);
+});

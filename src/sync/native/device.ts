@@ -58,14 +58,18 @@ export interface CollectionInclusion {
 
 // The same configured folders are compared against every attachment in a pass.
 const folderPrefixes = new Map<string, string>();
+const maxCachedFolders = 256;
+const maxCachedFolderLength = 4096;
 
 function folderPrefix(folder: string): string {
   const cached = folderPrefixes.get(folder);
   if (cached !== undefined) return cached;
   const normalized = normalizeFolder(folder);
   const prefix = normalized && `${key(normalized)}/`;
-  if (folderPrefixes.size >= 256) folderPrefixes.clear();
-  folderPrefixes.set(folder, prefix);
+  if (folder.length <= maxCachedFolderLength) {
+    if (folderPrefixes.size >= maxCachedFolders) folderPrefixes.clear();
+    folderPrefixes.set(folder, prefix);
+  }
   return prefix;
 }
 
@@ -79,7 +83,10 @@ export function collectionExcludes(p: string, kind: PathKind, inclusion: Collect
   if (!inclusion.include.includes(mediaClass(p))) return true;
   if (typeof inclusion.maxSize === "number" && typeof size === "number" && size > inclusion.maxSize) return true;
   const k = key(p);
-  return (inclusion.exclude ?? []).some((f) => { const prefix = folderPrefix(f); return !!prefix && k.startsWith(prefix); });
+  return inclusion.exclude?.some((folder) => {
+    const prefix = folderPrefix(folder);
+    return prefix !== "" && k.startsWith(prefix);
+  }) ?? false;
 }
 
 export function validInclusion(v: unknown): v is CollectionInclusion {

@@ -68,3 +68,23 @@ test("the collection's file policy leaves out attachments only, as Connect does"
   assert.equal(collectionExcludes("Big/note.md", "record", policy), false, "notes are never affected");
   assert.equal(collectionExcludes("clip.mp4", "file", null), false, "no policy, nothing left out");
 });
+
+test("attachment exclusions follow in-place folder edits and preserve folder boundaries", () => {
+  const policy = { include: ["image"], exclude: [" /CAFÉ/ "] };
+  const excluded = (path) => collectionExcludes(path, "file", policy);
+  assert.equal(excluded("cafe\u0301/a.png"), true);
+  assert.equal(excluded("café-archive/a.png"), false);
+
+  policy.exclude[0] = " / ";
+  assert.equal(excluded("café/a.png"), false);
+  policy.exclude[0] = " /Archive/ ";
+  assert.equal(excluded("archive/a.png"), true);
+  assert.equal(excluded("café/a.png"), false);
+  policy.exclude.length = 0;
+  assert.equal(excluded("archive/a.png"), false);
+
+  const longFolder = "x".repeat(5000);
+  policy.exclude.push(longFolder);
+  assert.equal(excluded(longFolder + "/a.png"), true);
+  assert.equal(excluded(longFolder + "-archive/a.png"), false);
+});
