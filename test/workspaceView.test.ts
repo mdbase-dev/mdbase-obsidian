@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { EditorView } from "@codemirror/view";
+import MdbasePlugin from "../main";
+import { sourceRevision } from "../src/typeDraft";
 import { JSDOM } from "jsdom";
 import { createLinkedNote, CreateTypedNoteModal } from "../src/createTypedNoteModal";
 import { getTypesForFile } from "../src/typeMatching";
 import { MdbaseWorkspaceView } from "../src/workspaceView";
 import { createDefaultTypeModel } from "../src/typeModel";
 import { typeDefFromDraft } from "../src/typeImpact";
-import { AbstractInputSuggest as RealInputSuggest, Menu } from "obsidian";
+import { AbstractInputSuggest as RealInputSuggest, Menu, TFile } from "obsidian";
 import { MdbaseSettingTab } from "../src/settingsTab";
 import type { SyncSnapshot } from "../src/sync/controller";
 import type { CollectionStatus } from "../src/sync/daemon";
@@ -503,6 +506,90 @@ test("a field with a fixed value shows the value, and field boxes have visible l
     assert.ok(kind.querySelector(`#${label.htmlFor}`), `${label.textContent} labels its box`);
   }
   f.dom.window.close();
+});
+
+/** Exercise the plugin's write, settings-backed drafts and write-triggered refresh together. */
+async function typeSaveFixture() {
+  const f = fixture();
+  const path = "_types/task.md";
+  const file = Object.assign(new TFile(), { path, basename: "task" });
+  const config = Object.assign(new TFile(), { path: "mdbase.yaml" });
+  let source = "---\nkind: mdbase.type\nname: task\ndescription: Initial\nfields: {}\n---\nTask notes.\n";
+  const plugin = new MdbasePlugin({
+    vault: {
+      getAbstractFileByPath: (p: string) => p === path ? file : p === config.path ? config : null,
+      cachedRead: async (target: TFile) => target === config ? JSON.stringify(typeConfig) : source,
+      modify: async (_target: TFile, text: string) => { source = text; },
+    },
+    workspace: { getLeavesOfType: () => [{ view: f.view }] },
+  } as never, {} as never);
+  plugin.loadData = async () => null;
+  plugin.saveData = async () => {};
+  await plugin.loadSettings();
+  const schema = {
+    config: typeConfig, types: new Map([["task", typeDefFromDraft(await plugin.loadTypeModel(path), path)]]),
+    contracts: new Map(),
+  };
+  Object.assign(f.host, {
+    loadWorkspaceSchema: async () => {
+      // Disk-backed schema loading can finish while clearing the draft is still persisting.
+      await Promise.resolve();
+      return schema;
+    },
+    loadTypeModel: plugin.loadTypeModel.bind(plugin),
+    saveTypeModel: plugin.saveTypeModel.bind(plugin),
+    loadTypeDraft: plugin.loadTypeDraft.bind(plugin),
+    saveTypeDraft: plugin.saveTypeDraft.bind(plugin),
+    clearTypeDraft: plugin.clearTypeDraft.bind(plugin),
+    getArchivedTypeDrafts: plugin.getArchivedTypeDrafts.bind(plugin),
+  });
+  f.view.destination = "types";
+  await f.view.refresh();
+  const editDescription = () => {
+    const input = f.root.querySelector<HTMLTextAreaElement>("[data-focus-key='form-description']")!;
+    input.value = "Edited";
+    input.dispatchEvent(new f.dom.window.Event("input"));
+  };
+  return { ...f, plugin, path, editDescription, source: () => source,
+    editExternally: () => { source = source.replace("Initial", "External"); } };
+}
+
+for (const mode of ["Design", "YAML"]) {
+  test(`saving an existing type in ${mode} leaves no recovery draft`, async t => {
+    const f = await typeSaveFixture();
+    t.after(async () => { await f.view.onClose(); f.dom.window.close(); });
+    if (mode === "YAML") {
+      button(f.root, "YAML").click();
+      const editor = EditorView.findFromDOM(f.root.querySelector<HTMLElement>(".cm-editor")!)!;
+      const start = editor.state.doc.toString().indexOf("Initial");
+      editor.dispatch({ changes: { from: start, to: start + "Initial".length, insert: "Edited" } });
+    } else {
+      f.editDescription();
+    }
+    await f.view.types.saveCurrentType();
+    assert.match(f.source(), /Edited/);
+    assert.match(f.text(), /Saved _types\/task.md\./);
+    assert.equal(f.root.querySelector(".mdbase-draft-recovery"), null);
+    assert.equal(f.plugin.loadTypeDraft(f.path), null);
+    assert.deepEqual(f.plugin.getArchivedTypeDrafts(f.path), []);
+    assert.equal(f.state.originalModel.sourceRevision, sourceRevision(f.source()));
+  });
+}
+
+test("an external change keeps the unsaved type draft available for recovery", async t => {
+  const f = await typeSaveFixture();
+  t.after(async () => { await f.view.onClose(); f.dom.window.close(); });
+  f.editDescription();
+  f.editExternally();
+  await f.view.types.saveCurrentType();
+  assert.match(f.text(), /The source changed after this draft was opened/);
+  assert.equal(f.state.dirty, true);
+  assert.equal(f.plugin.loadTypeDraft(f.path)?.model.description, "Edited");
+  await f.view.refresh(true);
+  assert.match(f.text(), /An older draft for _types\/task.md was kept/);
+  assert.ok(f.root.querySelector(".mdbase-draft-recovery"));
+  assert.equal(f.state.model.description, "External");
+  assert.equal(f.plugin.loadTypeDraft(f.path)?.model.description, "Edited");
 });
 
 test("the editor header says when there are unsaved changes", async () => {

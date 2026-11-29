@@ -37,6 +37,7 @@ export class TypesPane {
   private readonly sessionDrafts = new Set<string>();
   private draftSaveTimer: number | null = null;
   private typeSelectionVersion = 0;
+  private savingType = false;
   /**
    * A new type opens with an empty name; its "name is required" error waits
    * until the Name box loses focus or Save is tried, so it doesn't greet the
@@ -80,6 +81,8 @@ export class TypesPane {
 
   /** Keep the selection valid for a newly loaded schema and reload the open type when asked. */
   async onSchemaLoaded(forceReload: boolean, isCurrent: () => boolean): Promise<void> {
+    // The save reloads this pane once its draft and revision are committed.
+    if (this.savingType) return;
     if (this.selectedPath && !this.typeEntries().some((entry) => entry.filePath === this.selectedPath)) {
       this.selectedPath = null;
       this.model = null;
@@ -475,17 +478,20 @@ export class TypesPane {
       if (!confirmed) return;
     }
     const model = this.model;
-    await this.flushTypeDraft();
     await this.ctx.perform(async () => {
-      const previousPath = this.selectedPath;
-      const file = await this.ctx.host.saveTypeModel(model, previousPath, this.originalModel?.sourceRevision);
-      await this.ctx.host.clearTypeDraft(previousPath);
-      if (previousPath !== file.path) await this.ctx.host.clearTypeDraft(file.path);
-      this.selectedPath = file.path;
-      this.originalModel = clone(model);
-      this.dirty = false;
-      const savedPath = file.path;
-      this.ctx.message = t`Saved ${savedPath}.`;
+      this.savingType = true;
+      try {
+        await this.flushTypeDraft();
+        const saved = await this.ctx.host.saveTypeModel(model, this.selectedPath, this.originalModel?.sourceRevision);
+        this.selectedPath = saved.path;
+        model.sourceRevision = saved.sourceRevision;
+        this.originalModel = clone(model);
+        this.dirty = false;
+        const savedPath = saved.path;
+        this.ctx.message = t`Saved ${savedPath}.`;
+      } finally {
+        this.savingType = false;
+      }
       await this.ctx.refresh(true);
     });
   }
