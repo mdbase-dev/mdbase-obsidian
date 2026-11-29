@@ -212,6 +212,9 @@ export class SyncPane {
     switch (s.daemon) {
       case "checking":
         return;
+      case "daemon_status_unknown":
+        this.actions(root, [["check-again", t`Check again`, true, () => this.run(() => this.refreshAndRender())]]);
+        return;
       case "not_installed":
         this.renderInstall(root);
         return;

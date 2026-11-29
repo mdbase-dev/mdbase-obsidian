@@ -3499,6 +3499,10 @@ msgid "Sync settings"
 msgstr "Impostazioni di sincronizzazione"
 
 #: src/sync/words.ts
+msgid "Sync status unavailable"
+msgstr "Stato della sincronizzazione non disponibile"
+
+#: src/sync/words.ts
 msgid "Sync stopped"
 msgstr "Sincronizzazione interrotta"
 
@@ -3845,6 +3849,10 @@ msgstr "Questo vault contiene {local, plural, one {# file locale} many {# file l
 #: src/sync/words.ts
 msgid "This vault is an mdbase collection on this computer only."
 msgstr "Questo vault è una raccolta mdbase solo su questo computer."
+
+#: src/sync/words.ts
+msgid "This vault is configured to sync through the mdbase daemon. Obsidian cannot read its current status. Check with mdbase status."
+msgstr "Questo vault è configurato per la sincronizzazione tramite il demone mdbase. Obsidian non può leggerne lo stato attuale. Verificalo con mdbase status."
 
 #: src/sync/words.ts
 msgid "This vault isn't synced."

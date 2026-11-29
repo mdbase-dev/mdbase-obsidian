@@ -458,11 +458,10 @@ test("ownership selection never falls back because desktop is unreachable or sta
 test("controller starts the SDK only without a desktop marker and changes both directions", async t => {
   const f = fixture(t), events = [];
   let created = 0;
-  const controller = new SyncController({ vaultPath: () => f.root, vaultTopLevel: () => [], workspace: () => ({}), binaryOverride: () => "", appVersion: "test", openUrl() {},
+  const controller = new SyncController({ vaultPath: () => f.root, vaultTopLevel: () => [], workspace: () => ({}), binaryOverride: () => path.join(f.root, "missing-cli"), appVersion: "test", openUrl() {},
     createNative: async (_changed, id) => { created++; events.push(id); return { load() {}, unload() { events.push("stopped"); } }; },
   }, false);
   controller.stopped = false;
-  controller.cli.status = async () => { throw new Error("Desktop unreachable"); };
   t.after(() => controller.stop());
   await controller.refresh(); assert.equal(created, 1); assert.ok(controller.snapshot.direct);
   fs.mkdirSync(path.join(f.root, ".mdbase"), { recursive: true });
@@ -470,6 +469,15 @@ test("controller starts the SDK only without a desktop marker and changes both d
   fs.writeFileSync(marker, JSON.stringify({ host: "daemon", collection_id: "same-collection", heartbeat_ms: 0 }));
   await controller.refresh(); assert.equal(controller.native, null); assert.equal(controller.snapshot.direct, undefined); assert.ok(events.includes("stopped"));
   await controller.refresh(); assert.equal(created, 1, "unreachable/stale desktop is never permission to take ownership");
+  assert.equal(controller.snapshot.daemon, "daemon_status_unknown");
+  assert.equal(controller.snapshot.error.reason, "not_installed");
+  const status = { account: { signed_in: true }, collections: [] };
+  controller.cli.status = async () => status;
+  await controller.refresh(); assert.equal(controller.snapshot.daemon, "daemon_status_unknown");
+  status.collections.push({ id: "same-collection", root: f.root, mode: "synced", state: "ready", notices: [] });
+  controller.ensureLink = async () => {};
+  await controller.refresh(); assert.equal(controller.snapshot.daemon, "running");
+  assert.equal(controller.snapshot.collection.state, "ready");
   fs.unlinkSync(marker); await controller.refresh(); assert.equal(created, 2); assert.equal(events.at(-1), "same-collection");
   fs.writeFileSync(marker, "unreadable JSON"); await controller.refresh(); assert.equal(controller.native, null); assert.equal(created, 2);
 });

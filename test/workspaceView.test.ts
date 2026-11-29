@@ -1250,6 +1250,19 @@ test("manageAppsUrl accepts https and loopback http only", () => {
   }
 });
 
+test("a daemon-owned vault without live status offers a status check", async () => {
+  const f = fixture();
+  f.sync.set({ daemon: "daemon_status_unknown", status: null });
+  f.state.render();
+  assert.match(f.text(), /configured to sync through the mdbase daemon/);
+  assert.doesNotMatch(f.text(), /Download mdbase|Install the mdbase app|Turn on sync/);
+  f.sync.controller.refresh = async () => { f.sync.calls.push(["refresh"]); };
+  button(f.root, "Check again").click();
+  await tick();
+  assert.deepEqual(f.sync.calls.at(-1), ["refresh"]);
+  f.dom.window.close();
+});
+
 test("missing or stopped mdbase app offers one next step", async () => {
   const f = fixture();
   f.sync.set({ daemon: "not_installed", status: null });
