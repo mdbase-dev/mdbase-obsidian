@@ -3088,6 +3088,7 @@ msgstr "대체됨"
 msgid "Request access again"
 msgstr "접근 다시 요청"
 
+#: src/createTypedNoteModal.ts
 #: src/workspace/types/contractEditor.ts
 msgid "Required"
 msgstr "필수"

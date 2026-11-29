@@ -822,7 +822,7 @@ test("creation modal applies v0.3 lifecycle.on_create and coerces datetime-local
       scheduled: { type: "string", format: "date-time" },
     },
   };
-  const scratch = {
+  const scratch: import("../src/mdbaseCore").MdbaseTypeDef = {
     name: "tasknotes-scratch",
     filePath: "_types/tasknotes-scratch.md",
     specProfile: "v0.3" as const,
@@ -837,13 +837,16 @@ test("creation modal applies v0.3 lifecycle.on_create and coerces datetime-local
       scheduled: { type: "datetime", required: true },
     },
     lifecycle: {
-      on_create: {
+      on_create: [{
         set: {
           id: { uuid: true as const },
           dateCreated: { now: true as const },
           dateModified: { now: true as const },
         },
       },
+        { if: "title == 'Outline'", set: { outlined: { literal: true } } },
+        { if: "title == 'Guarded Party'", set: { ends: { literal: "2099-12-31T23:00:00Z" } } },
+      ],
     },
   };
 
@@ -866,6 +869,7 @@ test("creation modal applies v0.3 lifecycle.on_create and coerces datetime-local
     el.value = value;
     el.dispatchEvent(new f.dom.window.Event("input"));
   };
+  set("mdbase-note-title", "Guarded Party");
   set("mdbase-note-title", "Outline");
   set("mdbase-note-state", "0");
   set("mdbase-note-scheduled", "2026-11-23T19:24");
@@ -877,6 +881,8 @@ test("creation modal applies v0.3 lifecycle.on_create and coerces datetime-local
   const written = created as Record<string, unknown>;
   assert.equal(written.type, "tasknotes-scratch");
   assert.equal(written.title, "Outline");
+  assert.equal("ends" in written, false);
+  assert.equal(written.outlined, true);
   assert.equal(written.state, "active");
   assert.match(String(written.id), /^[0-9a-f-]{36}$/i);
   assert.equal(written.dateCreated, written.dateModified);
@@ -902,7 +908,7 @@ test("createLinkedNote evaluates derived lifecycle.on_create fields without open
       dateCreated: { type: "string", format: "date-time" },
     },
   };
-  const noteType = {
+  const noteType: import("../src/mdbaseCore").MdbaseTypeDef = {
     name: "article",
     filePath: "_types/article.md",
     specProfile: "v0.3" as const,
@@ -915,13 +921,15 @@ test("createLinkedNote evaluates derived lifecycle.on_create fields without open
       dateCreated: { type: "datetime", required: true },
     },
     lifecycle: {
-      on_create: {
+      on_create: [{
         set: {
           id: { uuid: true as const },
           slug: { slugify: "title" },
           dateCreated: { now: true as const },
         },
       },
+        { if: "slug == 'hello-world' && has(record.id) && !has(note.ends)", set: { ends: { literal: "2099-12-31T23:00:00Z" } } },
+      ],
     },
   };
   const written: Array<{ path: string; frontmatter: Record<string, unknown> }> = [];
@@ -935,6 +943,7 @@ test("createLinkedNote evaluates derived lifecycle.on_create fields without open
   const target = await createLinkedNote(host, noteType, "Hello World!", config, new Map([["article", noteType]]));
   assert.deepEqual(target, { path: "Hello World!.md", name: "Hello World!", types: ["article"] });
   assert.equal(written.length, 1);
+  assert.equal(written[0].frontmatter.ends, "2099-12-31T23:00:00Z");
   assert.equal(written[0].frontmatter.slug, "hello-world");
   assert.match(String(written[0].frontmatter.id), /^[0-9a-f-]{36}$/i);
   assert.match(String(written[0].frontmatter.dateCreated), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);

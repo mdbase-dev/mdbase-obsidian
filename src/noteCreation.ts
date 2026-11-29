@@ -1,3 +1,5 @@
+import { run, type CelInput } from "@bufbuild/cel";
+import { strings } from "@bufbuild/cel/ext";
 import { t } from "@lingui/core/macro";
 // Creating notes from a type: initial frontmatter, prompted field input,
 // safe collection-relative paths, and the file itself.
@@ -182,19 +184,20 @@ function setFieldByPath(root: Record<string, unknown>, reference: string, hasVal
   else delete current[leaf];
 }
 
-function unconditionalOnCreateActions(typeDef: MdbaseTypeDef): V03LifecycleAction[] {
+function onCreateActions(typeDef: MdbaseTypeDef): V03LifecycleAction[] {
   const raw = typeDef.lifecycle?.on_create;
   if (!raw) return [];
   const actions = Array.isArray(raw) ? raw : [raw];
   return actions.filter(
     (entry): entry is V03LifecycleAction =>
-      isRecord(entry) && isRecord(entry.set) && (entry.if === undefined || entry.if === ""),
+      isRecord(entry) && isRecord(entry.set),
   );
 }
 
 export function unconditionalOnCreateTopLevelFields(typeDef: MdbaseTypeDef): Set<string> {
   const assigned = new Set<string>();
-  for (const action of unconditionalOnCreateActions(typeDef)) {
+  for (const action of onCreateActions(typeDef)) {
+    if (action.if !== undefined && action.if !== "") continue;
     for (const fieldRef of Object.keys(action.set)) {
       const segments = parseFieldPath(fieldRef);
       if (segments && segments.length === 1) assigned.add(segments[0]);
@@ -203,12 +206,25 @@ export function unconditionalOnCreateTopLevelFields(typeDef: MdbaseTypeDef): Set
   return assigned;
 }
 
+function matchesCreateGuard(expression: unknown, record: Record<string, unknown>): boolean {
+  if (expression === undefined || expression === "") return true;
+  if (typeof expression !== "string") return false;
+  const keys = Object.keys(record);
+  const present = Object.fromEntries(keys.map(key => [key, true]));
+  const absent = Object.fromEntries(keys.map(key => [key, false]));
+  return run(expression, {
+    ...record, record, raw: record, note: record, old: {},
+    present: { record: present, raw: present, old: absent },
+    operation: { event: "on_create" },
+  } as Record<string, CelInput>, { funcs: strings }) === true;
+}
+
 export function applyCreateLifecycle(
   typeDef: MdbaseTypeDef,
   frontmatter: Record<string, unknown>,
-  options: { derivedOnly?: boolean; now?: Date } = {},
+  options: { derivedOnly?: boolean; now?: Date; generatedIds?: WeakMap<object, string> } = {},
 ): void {
-  const actions = unconditionalOnCreateActions(typeDef);
+  const actions = onCreateActions(typeDef);
   if (actions.length === 0) return;
 
   const now = options.now ?? new Date();
@@ -216,6 +232,7 @@ export function applyCreateLifecycle(
   const today = localDateString(now);
 
   for (const action of actions) {
+    if (!matchesCreateGuard(action.if, frontmatter)) continue;
     const before = deepClone(frontmatter);
     const updates: Array<{ fieldRef: string; hasValue: boolean; value: unknown }> = [];
     for (const [fieldRef, provider] of Object.entries(action.set)) {
@@ -224,10 +241,13 @@ export function applyCreateLifecycle(
         if (!options.derivedOnly) updates.push({ fieldRef, hasValue: true, value: isoNow });
       } else if ("today" in provider && provider.today === true) {
         if (!options.derivedOnly) updates.push({ fieldRef, hasValue: true, value: today });
-      } else if ("uuid" in provider && provider.uuid === true) {
-        if (!options.derivedOnly) updates.push({ fieldRef, hasValue: true, value: crypto.randomUUID() });
-      } else if ("ulid" in provider && provider.ulid === true) {
-        if (!options.derivedOnly) updates.push({ fieldRef, hasValue: true, value: generateUlid(now.getTime()) });
+      } else if (("uuid" in provider && provider.uuid === true) || ("ulid" in provider && provider.ulid === true)) {
+        if (!options.derivedOnly) {
+          const value = options.generatedIds?.get(provider)
+            ?? ("uuid" in provider ? crypto.randomUUID() : generateUlid(now.getTime()));
+          options.generatedIds?.set(provider, value);
+          updates.push({ fieldRef, hasValue: true, value });
+        }
       } else if ("literal" in provider) {
         if (!options.derivedOnly) updates.push({ fieldRef, hasValue: true, value: deepClone(provider.literal) });
       } else if ("copy" in provider && typeof provider.copy === "string") {
