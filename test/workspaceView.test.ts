@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
 import { createLinkedNote, CreateTypedNoteModal } from "../src/createTypedNoteModal";
+import { getTypesForFile } from "../src/typeMatching";
 import { MdbaseWorkspaceView } from "../src/workspaceView";
 import { createDefaultTypeModel } from "../src/typeModel";
 import { typeDefFromDraft } from "../src/typeImpact";
@@ -1795,3 +1796,91 @@ test("sync now uses structured stop status rather than status wording", async ()
   assert.match(f.text(), /Sync stopped\. See above/);
   f.dom.window.close();
 });
+
+for (const seed of [169, 230]) {
+  test(`guarded creation follows edited values and current matching rules (seed ${seed})`, async t => {
+    const { dom } = fixture();
+    t.after(() => dom.window.close());
+    const config = { spec_version: "0.3.0", settings: { types_folder: "_types", explicit_type_keys: ["type"], exclude: [] } };
+    const titles = ["Alpha", "Beta", "Gamma"];
+    let random = seed;
+    const pick = (length: number) => {
+      random = (Math.imul(random, 1664525) + 1013904223) >>> 0;
+      return Math.floor(random / 2 ** 32 * length);
+    };
+    const vault = { getAbstractFileByPath: () => null, getMarkdownFiles: () => [] };
+    const app = { vault } as never;
+    const titleMatch = { matches: "" };
+    const type: import("../src/mdbaseCore").MdbaseTypeDef = {
+      name: "article",
+      filePath: "_types/article.md",
+      specProfile: "v0.3",
+      display_name_key: "title",
+      match: { path_glob: "Notes/*.md", where: { title: titleMatch } },
+      fields: { title: { type: "string", required: true } },
+    };
+    const types = new Map([[type.name, type]]);
+    for (let step = 0; step < 18; step++) {
+      const trigger = titles[pick(titles.length)];
+      const other = titles.filter(title => title !== trigger)[pick(2)];
+      const final = pick(2) ? trigger : other;
+      const marker = `generated-${step}`;
+      const matchingTitle = titles[pick(titles.length)];
+      titleMatch.matches = `^${matchingTitle}$`;
+      type.schema = {
+        type: "object", required: ["title"],
+        properties: { title: { enum: titles }, marker: { const: marker } },
+      };
+      type.lifecycle = { on_create: [
+        { if: `record.title == '${trigger}'`, set: { marker: { literal: marker } } },
+        { if: ["invalid(", "title", "unknownFunction(title)"][step % 3], set: { invalid: { literal: true } } },
+        { if: false as unknown as string, set: { malformed: { literal: true } } },
+      ] };
+      const path = `Notes/Article-${step}.md`;
+      const context = `seed ${seed}, step ${step}, final ${final}, guard ${trigger}, match ${matchingTitle}`;
+      const writes: Record<string, unknown>[] = [];
+      const modal = new CreateTypedNoteModal(app, type, config, types, async (_path, data) => {
+        writes.push(data);
+      }, { path });
+      modal.open();
+      const input = modal.contentEl.querySelector<HTMLInputElement>("#mdbase-note-title")!;
+      const edit = (title: string) => {
+        input.value = title;
+        input.dispatchEvent(new dom.window.Event("input"));
+      };
+      for (const title of [trigger, other, trigger]) edit(title);
+      edit("Outside the schema");
+      button(modal.contentEl, "Create note").click();
+      await settle();
+      assert.equal(writes.length, 0, context);
+      assert.ok(modal.contentEl.querySelector("[role='alert']")?.textContent, context);
+      edit(final);
+      button(modal.contentEl, "Create note").click();
+      await settle();
+      assert.equal(writes.length, 1, context);
+      const host = {
+        app,
+        createTypedNote: async (_path: string, data: Record<string, unknown>) => {
+          writes.push(data);
+          return { path, basename: final } as never;
+        },
+      };
+      // The same path through @ creation writes directly when validation succeeds.
+      const linked = createLinkedNote(host, type, final, config, types, { path });
+      await settle();
+      assert.equal(writes.length, 2, context);
+      assert.deepEqual(await linked, { path, name: final, types: ["article"] }, context);
+      for (const written of writes) {
+        assert.deepEqual(written, { type: "article", title: final, ...(final === trigger ? { marker } : {}) }, context);
+        assert.deepEqual(getTypesForFile(path, written, config, types), ["article"], context);
+        const implicit: Record<string, unknown> = { ...written };
+        delete implicit.type;
+        for (const title of titles) {
+          implicit.title = title;
+          assert.deepEqual(getTypesForFile(path, implicit, config, types), title === matchingTitle ? ["article"] : [], context);
+          assert.deepEqual(getTypesForFile(`Archive/Article-${step}.md`, implicit, config, types), [], context);
+        }
+      }
+    }
+  });
+}

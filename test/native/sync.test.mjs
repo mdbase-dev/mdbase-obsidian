@@ -1627,3 +1627,201 @@ test("concurrent ready phase updates during needsMergeConfirmation still start m
   assert.deepEqual(lastView.conflicts, []);
   assert.equal(lastView.bound, false);
 });
+
+for (const seed of [169, 230, 241]) {
+  test(`native mirror preserves documents and settles after mixed operations (seed ${seed})`, async t => {
+    const f = fixture(t);
+    let random = seed;
+    const pick = length => {
+      random = (Math.imul(random, 1664525) + 1013904223) >>> 0;
+      return Math.floor(random / 2 ** 32 * length);
+    };
+    const operations = ["create", "edit", "move", "delete", "toggle exclusion", "echo", "conflict", "excluded delete"];
+    const expected = new Map();
+    const excluded = new Map();
+    const preserved = [];
+    let skipArchive = false;
+    const writes = [];
+    const call = f.native.call;
+    f.native.call = async (method, ...args) => {
+      if (["create", "replace", "remove"].includes(method)) writes.push(method);
+      return call(method, ...args);
+    };
+    for (let step = 0; step < 80; step++) {
+      const paths = [...expected.keys()].filter(p => !skipArchive || !p.startsWith("Archive/"));
+      const operation = paths.length ? operations[pick(operations.length)] : "create";
+      const file = paths[pick(paths.length)];
+      const doc = `document ${seed}/${step}\n`;
+      const context = `seed ${seed}, step ${step}, operation ${operation}, path ${file}`;
+      const writesBefore = writes.length;
+      let moved;
+      switch (operation) {
+        case "create": {
+          const next = `new-${step}.md`;
+          f.put(next, doc);
+          expected.set(next, doc);
+          break;
+        }
+        case "edit":
+          f.put(file, doc);
+          expected.set(file, doc);
+          break;
+        case "move": {
+          const next = `${pick(2) ? "Archive/" : ""}moved-${step}.md`;
+          fs.mkdirSync(path.dirname(path.join(f.root, next)), { recursive: true });
+          fs.renameSync(path.join(f.root, file), path.join(f.root, next));
+          moved = { next, id: f.remote.get(file).id };
+          const skipped = skipArchive && next.startsWith("Archive/");
+          const edited = !skipped && pick(2) === 1;
+          if (edited) f.put(next, doc);
+          expected.set(next, edited ? doc : expected.get(file));
+          expected.delete(file);
+          if (skipped) excluded.set(next, expected.get(next));
+          break;
+        }
+        case "delete":
+          fs.unlinkSync(path.join(f.root, file));
+          expected.delete(file);
+          break;
+        case "toggle exclusion":
+          skipArchive = !skipArchive;
+          await f.native.setDevice({ skip: [], folders: skipArchive ? ["Archive"] : [] });
+          excluded.clear();
+          if (skipArchive) {
+            for (const [p, bytes] of expected) if (p.startsWith("Archive/")) excluded.set(p, bytes);
+          }
+          break;
+        case "echo": {
+          // The remote already has the bytes this device would send.
+          const { id } = f.remote.get(file);
+          f.put(file, doc);
+          f.putRemote(file, doc, `echo-${step}`, id);
+          expected.set(file, doc);
+          break;
+        }
+        case "conflict": {
+          const { id } = f.remote.get(file);
+          f.put(file, doc);
+          f.putRemote(file, `remote ${doc}`, `conflict-${step}`, id);
+          expected.set(file, `remote ${doc}`);
+          preserved.push(doc);
+          break;
+        }
+        case "excluded delete": {
+          // Local deletion under the device filter must never reach the server.
+          const entry = [...excluded.keys()][pick(excluded.size)];
+          if (entry) {
+            fs.rmSync(path.join(f.root, entry), { force: true });
+            excluded.set(entry, null);
+          }
+          break;
+        }
+      }
+      await f.pass();
+      if (operation === "echo") assert.equal(writes.length, writesBefore, context);
+      if (moved) assert.equal(f.remote.get(moved.next)?.id, moved.id, context);
+      const copies = [...f.remote].filter(([p]) => p.includes(" (conflict "));
+      assert.deepEqual(copies.map(([, record]) => record.document).sort(), [...preserved].sort(), context);
+      for (const [copy, record] of copies) assert.equal(f.read(copy), record.document, context);
+      assert.deepEqual(new Map([...f.remote].filter(([p]) => !p.includes(" (conflict "))
+        .map(([p, record]) => [p, record.document])), expected, context);
+      for (const [p, bytes] of expected) {
+        const local = excluded.has(p) ? excluded.get(p) : bytes;
+        if (local === null) assert.equal(fs.existsSync(path.join(f.root, p)), false, context);
+        else assert.equal(f.read(p), local, context);
+        if (excluded.has(p)) assert.equal(f.native.data.paths[p], undefined, context);
+      }
+      const localPaths = async () => [...await f.native.localPaths(), ...await f.native.localPaths(true)].sort();
+      const disk = await localPaths();
+      assert.deepEqual(disk, [...expected.keys(), ...copies.map(([copy]) => copy)]
+        .filter(p => excluded.get(p) !== null).sort(), context);
+      const remote = structuredClone(f.remote);
+      const writeCount = writes.length;
+      await f.pass();
+      assert.equal(writes.length, writeCount, context);
+      assert.deepEqual(f.remote, remote, context);
+      assert.deepEqual(await localPaths(), disk, context);
+      assert.deepEqual(f.native.view().failures, [], context);
+    }
+  });
+}
+
+for (const seed of [170, 231]) {
+  test(`controller follows vault ownership across daemon status changes (seed ${seed})`, async t => {
+    const f = fixture(t);
+    const marker = path.join(f.root, ".mdbase/host.json");
+    fs.mkdirSync(path.dirname(marker), { recursive: true });
+    const note = "Never written by ownership detection";
+    f.put("note.md", note);
+    let state = "unconfigured";
+    let active = 0, starts = 0, statusCalls = 0, links = 0;
+    let lastCollection, reportNative;
+    const controller = new SyncController({
+      vaultPath: () => f.root,
+      vaultTopLevel: () => [], workspace: () => ({}), binaryOverride: () => "", appVersion: "test", openUrl() {},
+      createNative: async (changed, id) => {
+        assert.equal(id, lastCollection);
+        reportNative = changed;
+        starts++;
+        return {
+          load() { assert.equal(++active, 1); },
+          unload() { assert.equal(--active, 0); },
+        };
+      },
+    }, false);
+    controller.stopped = false;
+    t.after(() => controller.stop());
+    controller.cli.status = async () => {
+      statusCalls++;
+      if (state === "unreachable") throw new Error("daemon offline");
+      return {
+        account: { signed_in: true },
+        collections: [{
+          id: "collection", root: f.root, mode: "synced", state: "ready",
+          notices: state === "approval" ? [{ code: "devices_waiting_for_approval" }] : [],
+        }],
+      };
+    };
+    controller.cli.run = async args => {
+      assert.deepEqual(args, ["device", "pending", "collection"]);
+      return [{ device_id: "device", name: "Tablet" }];
+    };
+    controller.ensureLink = async () => { links++; };
+
+    const states = ["unconfigured", "reachable", "unreachable", "approval", "native"];
+    let random = seed;
+    let previous;
+    for (let step = 0; step < 60; step++) {
+      random = (Math.imul(random, 1664525) + 1013904223) >>> 0;
+      state = states[Math.floor(random / 2 ** 32 * states.length)];
+      const context = `seed ${seed}, step ${step}, ${previous} → ${state}`;
+      if (state === "unconfigured") fs.rmSync(marker, { force: true });
+      else fs.writeFileSync(marker, JSON.stringify(state === "native" ? { host: "obsidian" }
+        : { host: "daemon", collection_id: "collection", heartbeat_ms: 0 }));
+      const counters = [starts, statusCalls, links];
+      await controller.refresh();
+      const native = state === "native" || state === "unconfigured";
+      const linked = state === "reachable" || state === "approval";
+      if (native) {
+        const kind = state === "unconfigured" ? "signed_out" : "ready";
+        reportNative(state, { kind });
+        assert.equal(controller.snapshot.direct?.phase.kind, kind, context);
+      }
+      assert.equal(Boolean(controller.native), native, context);
+      assert.equal(Boolean(controller.snapshot.direct), native, context);
+      assert.equal(active, native ? 1 : 0, context);
+      assert.equal(starts - counters[0], native && previous !== "native" && previous !== "unconfigured" ? 1 : 0, context);
+      assert.equal(statusCalls - counters[1], native ? 0 : 1, context);
+      assert.equal(links - counters[2], linked ? 1 : 0, context);
+      assert.equal(controller.snapshot.daemon, state === "unreachable" ? "daemon_status_unknown" : "running", context);
+      if (linked) assert.equal(controller.snapshot.collection?.id, "collection", context);
+      if (!native) assert.deepEqual(controller.snapshot.approvals,
+        state === "approval" ? [{ device: "device", name: "Tablet" }] : [], context);
+      assert.equal(f.read("note.md"), note, context);
+      if (state !== "native" && state !== "unconfigured") lastCollection = "collection";
+      previous = state;
+    }
+    controller.stop();
+    assert.equal(active, 0);
+  });
+}
