@@ -1898,6 +1898,10 @@ msgstr "無効な値"
 msgid "Invalid YAML: {message}"
 msgstr "無効なYAMLです: {message}"
 
+#: src/settingsTab.ts
+msgid "Invite people to this collection on the mdbase website."
+msgstr "mdbaseのWebサイトで、このコレクションに他のユーザーを招待できます。"
+
 #: src/sync/native/failures.ts
 msgid "is empty"
 msgstr "空です"
@@ -3214,6 +3218,15 @@ msgstr "同期を設定中"
 #: src/workspace/types/contractEditor.ts
 msgid "Settings"
 msgstr "設定"
+
+#: src/settingsTab.ts
+#: src/workspace/syncPane.ts
+msgid "Share collection"
+msgstr "コレクションを共有"
+
+#: src/settingsTab.ts
+msgid "Sharing"
+msgstr "共有"
 
 #: src/workspace/types/impact.ts
 msgid "Show 200 of {total}"

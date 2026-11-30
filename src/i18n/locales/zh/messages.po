@@ -1898,6 +1898,10 @@ msgstr "值无效"
 msgid "Invalid YAML: {message}"
 msgstr "YAML 无效：{message}"
 
+#: src/settingsTab.ts
+msgid "Invite people to this collection on the mdbase website."
+msgstr "在 mdbase 网站上邀请他人加入此集合。"
+
 #: src/sync/native/failures.ts
 msgid "is empty"
 msgstr "为空"
@@ -3214,6 +3218,15 @@ msgstr "正在设置同步"
 #: src/workspace/types/contractEditor.ts
 msgid "Settings"
 msgstr "设置"
+
+#: src/settingsTab.ts
+#: src/workspace/syncPane.ts
+msgid "Share collection"
+msgstr "共享集合"
+
+#: src/settingsTab.ts
+msgid "Sharing"
+msgstr "共享"
 
 #: src/workspace/types/impact.ts
 msgid "Show 200 of {total}"

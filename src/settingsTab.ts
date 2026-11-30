@@ -206,11 +206,16 @@ export class MdbaseSettingTab extends PluginSettingTab {
     const native = controller.native;
     if (!native || s.direct?.phase.kind !== "ready") return [];
     const definitions: SearchableSetting[] = [];
-    const apps = connectUrl(s.direct.phase.manageAccess ?? null)?.href;
-    if (apps) definitions.push({
+    // Sharing and app access both live on the collection's access page on Connect.
+    const access = connectUrl(s.direct.phase.manageAccess ?? null)?.href;
+    if (access) definitions.push({
+      name: t`Sharing`,
+      desc: t`Invite people to this collection on the mdbase website.`,
+      render: setting => { setting.addButton((button) => button.setButtonText(t`Share collection`).onClick(() => window.open(access))); },
+    }, {
       name: t`Apps`,
       desc: t`See which apps can use this collection, and remove their access, on the mdbase website.`,
-      render: setting => { setting.addButton((button) => button.setButtonText(t`Manage apps`).onClick(() => window.open(apps))); },
+      render: setting => { setting.addButton((button) => button.setButtonText(t`Manage apps`).onClick(() => window.open(access))); },
     });
     // The mdbase app runs on computers only.
     if (!Platform.isMobile) definitions.push({

@@ -1898,6 +1898,10 @@ msgstr "잘못된 값"
 msgid "Invalid YAML: {message}"
 msgstr "잘못된 YAML: {message}"
 
+#: src/settingsTab.ts
+msgid "Invite people to this collection on the mdbase website."
+msgstr "mdbase 웹사이트에서 이 컬렉션에 사람들을 초대하세요."
+
 #: src/sync/native/failures.ts
 msgid "is empty"
 msgstr "비어 있음"
@@ -3214,6 +3218,15 @@ msgstr "동기화 설정 중"
 #: src/workspace/types/contractEditor.ts
 msgid "Settings"
 msgstr "설정"
+
+#: src/settingsTab.ts
+#: src/workspace/syncPane.ts
+msgid "Share collection"
+msgstr "컬렉션 공유"
+
+#: src/settingsTab.ts
+msgid "Sharing"
+msgstr "공유"
 
 #: src/workspace/types/impact.ts
 msgid "Show 200 of {total}"
