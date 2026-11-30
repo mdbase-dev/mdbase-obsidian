@@ -1898,6 +1898,10 @@ msgstr "valor no válido"
 msgid "Invalid YAML: {message}"
 msgstr "YAML no válido: {message}"
 
+#: src/settingsTab.ts
+msgid "Invite people to this collection on the mdbase website."
+msgstr "Invita a personas a esta colección en el sitio web de mdbase."
+
 #: src/sync/native/failures.ts
 msgid "is empty"
 msgstr "está vacío"
@@ -3214,6 +3218,15 @@ msgstr "Configurando sincronización"
 #: src/workspace/types/contractEditor.ts
 msgid "Settings"
 msgstr "Ajustes"
+
+#: src/settingsTab.ts
+#: src/workspace/syncPane.ts
+msgid "Share collection"
+msgstr "Compartir colección"
+
+#: src/settingsTab.ts
+msgid "Sharing"
+msgstr "Compartir"
 
 #: src/workspace/types/impact.ts
 msgid "Show 200 of {total}"

@@ -1898,6 +1898,10 @@ msgstr "недопустимое значение"
 msgid "Invalid YAML: {message}"
 msgstr "Недопустимый YAML: {message}"
 
+#: src/settingsTab.ts
+msgid "Invite people to this collection on the mdbase website."
+msgstr "Пригласите людей в эту коллекцию на сайте mdbase."
+
 #: src/sync/native/failures.ts
 msgid "is empty"
 msgstr "пусто"
@@ -3214,6 +3218,15 @@ msgstr "Настройка синхронизации"
 #: src/workspace/types/contractEditor.ts
 msgid "Settings"
 msgstr "Настройки"
+
+#: src/settingsTab.ts
+#: src/workspace/syncPane.ts
+msgid "Share collection"
+msgstr "Поделиться коллекцией"
+
+#: src/settingsTab.ts
+msgid "Sharing"
+msgstr "Общий доступ"
 
 #: src/workspace/types/impact.ts
 msgid "Show 200 of {total}"

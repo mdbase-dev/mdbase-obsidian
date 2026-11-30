@@ -13,7 +13,7 @@ import { AbstractInputSuggest as RealInputSuggest, Menu, TFile } from "obsidian"
 import { MdbaseSettingTab } from "../src/settingsTab";
 import type { SyncSnapshot } from "../src/sync/controller";
 import type { CollectionStatus } from "../src/sync/daemon";
-import { manageAppsUrl } from "../src/workspace/syncPane";
+import { collectionAccessUrl } from "../src/workspace/syncPane";
 import { summarize } from "../src/sync/words";
 
 type TypeModel = ReturnType<typeof createDefaultTypeModel>;
@@ -1323,18 +1323,30 @@ test("Manage apps opens the collection's access page on the account's server (de
   f.dom.window.close();
 });
 
-test("without a known server there is no Manage apps button (desktop app)", () => {
+test("Share collection opens the collection's access page, where sharing lives (desktop app)", () => {
   const f = fixture(true);
+  f.sync.set({ ...f.sync.controller.snapshot, status: { ...f.sync.controller.snapshot.status!, account: { signed_in: true, online: true, computer_name: "Laptop", server: "https://connect.mdbase.dev/" } } });
   f.state.render();
-  assert.ok(!Array.from(f.root.querySelectorAll("button")).some((el) => el.textContent === "Manage apps"));
+  const opened = captureOpen(f);
+  button(f.root, "Share collection").click();
+  assert.deepEqual(opened, ["https://connect.mdbase.dev/access?collection=0b6f1c1e-6f77-4a4b-9a57-7f2a1d1f0c11"]);
   f.dom.window.close();
 });
 
-test("manageAppsUrl accepts https and loopback http only", () => {
-  assert.equal(manageAppsUrl("https://connect-lab.mdbase.dev", "a b"), "https://connect-lab.mdbase.dev/access?collection=a%20b");
-  assert.equal(manageAppsUrl("http://127.0.0.1:8787", "c"), "http://127.0.0.1:8787/access?collection=c");
+test("without a known server there is no Share collection or Manage apps button (desktop app)", () => {
+  const f = fixture(true);
+  f.state.render();
+  for (const label of ["Share collection", "Manage apps"]) {
+    assert.ok(!Array.from(f.root.querySelectorAll("button")).some((el) => el.textContent === label), label);
+  }
+  f.dom.window.close();
+});
+
+test("collectionAccessUrl accepts https and loopback http only", () => {
+  assert.equal(collectionAccessUrl("https://connect-lab.mdbase.dev", "a b"), "https://connect-lab.mdbase.dev/access?collection=a%20b");
+  assert.equal(collectionAccessUrl("http://127.0.0.1:8787", "c"), "http://127.0.0.1:8787/access?collection=c");
   for (const server of [undefined, "", "http://connect.mdbase.dev", "javascript:alert(1)", "https://user:pw@connect.mdbase.dev", "not a url"]) {
-    assert.equal(manageAppsUrl(server, "c"), null, String(server));
+    assert.equal(collectionAccessUrl(server, "c"), null, String(server));
   }
 });
 
@@ -1606,15 +1618,18 @@ test("definition conflict buttons disable while resolving and surface errors if 
   f.dom.window.close();
 });
 
-test("in-plugin sync offers Manage apps with the SDK's access page, and only a safe one", () => {
+test("in-plugin sync offers Share collection and Manage apps with the SDK's access page, and only a safe one", () => {
   const f = directFixture({ kind: "ready", manageAccess: "https://connect.mdbase.dev/access?collection=c1" }, "Synced");
   const opened = captureOpen(f);
+  button(f.root, "Share collection").click();
   button(f.root, "Manage apps").click();
-  assert.deepEqual(opened, ["https://connect.mdbase.dev/access?collection=c1"]);
+  assert.deepEqual(opened, ["https://connect.mdbase.dev/access?collection=c1", "https://connect.mdbase.dev/access?collection=c1"]);
   f.dom.window.close();
   for (const manageAccess of [null, "javascript:alert(1)", "http://connect.mdbase.dev/access"]) {
     const g = directFixture({ kind: "ready", manageAccess }, "Synced");
-    assert.ok(!Array.from(g.root.querySelectorAll("button")).some((el) => el.textContent === "Manage apps"), String(manageAccess));
+    for (const label of ["Share collection", "Manage apps"]) {
+      assert.ok(!Array.from(g.root.querySelectorAll("button")).some((el) => el.textContent === label), `${label} ${String(manageAccess)}`);
+    }
     g.dom.window.close();
   }
 });

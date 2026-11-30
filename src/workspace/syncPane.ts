@@ -24,10 +24,11 @@ export function connectUrl(value: string | null | undefined): URL | null {
 }
 
 /**
- * The Connect page listing the apps that can use a collection, as the SDK
- * builds it (`links.manageAccess`): the account's server, `/access?collection=`.
+ * A collection's access page on Connect, as the SDK builds it
+ * (`links.manageAccess`): the account's server, `/access?collection=`. It lists
+ * the apps that can use the collection and the people it's shared with.
  */
-export function manageAppsUrl(server: string | undefined, collectionId: string): string | null {
+export function collectionAccessUrl(server: string | undefined, collectionId: string): string | null {
   const url = connectUrl(server);
   return url ? `${url.origin}/access?collection=${encodeURIComponent(collectionId)}` : null;
 }
@@ -171,9 +172,9 @@ export class SyncPane {
         this.renderOverview(details, s.direct.lastSynced ?? null, s.direct.totals ?? null, s.direct.phase.sync);
         this.renderActivity(details, s.direct.activity ?? []);
         // What this device syncs, Sign out and moving to the mdbase app live in settings.
-        const apps = connectUrl(s.direct.phase.manageAccess ?? null)?.href;
+        const access = connectUrl(s.direct.phase.manageAccess ?? null)?.href;
         this.actions(root, [
-          ...(apps ? [["manage-apps", t`Manage apps`, false, () => window.open(apps)] as [string, string, boolean, () => void]] : []),
+          ...(access ? accessActions(access) : []),
           ["sync-settings", t`Sync settings`, false, () => this.ctx.host.openSettings()],
         ]);
       } else if (phase === "handed_over") {
@@ -716,16 +717,24 @@ export class SyncPane {
     row(t`Kind`, modeName(collection.mode));
     if (s.prefix) row(t`Folder`, s.prefix);
     if (s.status?.account.computer_name) row(t`This computer`, s.status.account.computer_name);
-    const apps = manageAppsUrl(s.status?.account.server, collection.id);
+    const access = collectionAccessUrl(s.status?.account.server, collection.id);
     this.actions(root, [
       ["copy-link", t`Copy link`, false, () => {
         const link = `obsidian://mdbase-join?collection=${collection.id}&name=${encodeURIComponent(collection.name)}`;
         void navigator.clipboard.writeText(link).then(() => new Notice(t`Copied. Open the link on your other device, or paste it into the sync tab there.`));
       }],
-      ...(apps ? [["manage-apps", t`Manage apps`, false, () => window.open(apps)] as [string, string, boolean, () => void]] : []),
+      ...(access ? accessActions(access) : []),
       ["sync-settings", t`Sync settings`, false, () => this.ctx.host.openSettings()],
     ]);
   }
+}
+
+/** Sharing and app access both live on the collection's access page on Connect. */
+function accessActions(url: string): [string, string, boolean, () => void][] {
+  return [
+    ["share-collection", t`Share collection`, false, () => window.open(url)],
+    ["manage-apps", t`Manage apps`, false, () => window.open(url)],
+  ];
 }
 
 /**

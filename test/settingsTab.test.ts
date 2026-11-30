@@ -153,6 +153,8 @@ for (const version of ["1.14.4", "1.11.4"]) {
     const text = f.root.textContent!;
     assert.match(text, /On this device/); assert.match(text, /Images/); assert.match(text, /Folders left out/); assert.match(text, /Archive/);
     assert.ok(button(f.root, "Manage apps"));
+    assert.match(text, /Invite people to this collection/);
+    assert.ok(button(f.root, "Share collection"));
     for (const [label, action, call, words] of [["Sign out…", "Sign out", "signOut", /Your notes stay in this vault/], ["Move to mdbase app…", "Move to mdbase app", "handover", /sends any remaining changes/]] as const) {
       f.calls.length = 0;
       button(f.root, label).click();
