@@ -185,6 +185,7 @@ class Setting {
     this.descEl = this.settingEl.createDiv();
     this.controlEl = this.settingEl.createDiv();
   }
+  setClass(cls) { this.settingEl.classList.add(cls); return this; }
   setName(name) { this.nameEl.textContent = name; return this; }
   setDesc(desc) { this.descEl.textContent = desc; return this; }
   setHeading() { return this; }
