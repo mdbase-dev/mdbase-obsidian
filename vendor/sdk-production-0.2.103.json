@@ -1,20 +1,20 @@
 {
   "schema": "tnapp/production-sdk-original/1",
-  "artifact": "sdk-3c73dd45-production-0.2.102.tgz",
-  "version": "0.2.102",
-  "sourceCommit": "3c73dd453df8d5d6e6153683c455140dc95a4572",
+  "artifact": "sdk-97cf77cf-production-0.2.103.tgz",
+  "version": "0.2.103",
+  "sourceCommit": "97cf77cf54d518b7070d6210368434ec73d2c1a4",
   "environment": "production",
-  "bytes": 5062170,
-  "sha256": "82faaa1cc99627ce13c873bbc89b2997cd8de8a950f69b6399ed4ac84c57b0b0",
-  "sri": "sha512-imA7OiaNW81J1MsD4f2dvU188S2nSssM4dznnbNWGtD8stTUb/68gnXub4LiJ1Q1E/eZt//6rX2SPNn+suCIvg==",
+  "bytes": 5062165,
+  "sha256": "1a8b8497508770f4e986c4f3817a406d249af0e15576b39aee6bc16f7fdc3bdc",
+  "sri": "sha512-OE0aMjg2EtW0oBXZTCPMgdAw0uG73lQro8+evn2XtECFSLJQrONZ/Jt9SUvT3/LvmXAB/kaal1nqrQFDs8yjSA==",
   "publication": {
     "repository": "mdbase-dev/mdbase-connect",
     "workflow": ".github/workflows/publish-sdk-npm.yml",
-    "ref": "refs/tags/v0.2.102",
-    "npm": "@mdbase-dev/sdk@0.2.102",
-    "integrity": "sha512-imA7OiaNW81J1MsD4f2dvU188S2nSssM4dznnbNWGtD8stTUb/68gnXub4LiJ1Q1E/eZt//6rX2SPNn+suCIvg==",
-    "tarball": "https://registry.npmjs.org/@mdbase-dev/sdk/-/sdk-0.2.102.tgz",
-    "attestations": "https://registry.npmjs.org/-/npm/v1/attestations/@mdbase-dev%2fsdk@0.2.102"
+    "ref": "refs/tags/v0.2.103",
+    "npm": "@mdbase-dev/sdk@0.2.103",
+    "integrity": "sha512-OE0aMjg2EtW0oBXZTCPMgdAw0uG73lQro8+evn2XtECFSLJQrONZ/Jt9SUvT3/LvmXAB/kaal1nqrQFDs8yjSA==",
+    "tarball": "https://registry.npmjs.org/@mdbase-dev/sdk/-/sdk-0.2.103.tgz",
+    "attestations": "https://registry.npmjs.org/-/npm/v1/attestations/@mdbase-dev%2fsdk@0.2.103"
   },
   "trust": {
     "package": "@mdbase-dev/sdk",
