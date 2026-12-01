@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { MessageChannel } from "node:worker_threads";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { NativeSync, TFile, FileSystemAdapter, stageDownload, DownloadPull, BRIDGE_CHUNK_BYTES, RetryUploads, retryUpload, folderHost, SyncController, classifyMarker, MARKER_STALE_MS, digest, fixture } from "./sync-fixture.mjs";
+import { NativeSync, Notice, TFile, FileSystemAdapter, stageDownload, DownloadPull, BRIDGE_CHUNK_BYTES, RetryUploads, retryUpload, folderHost, SyncController, classifyMarker, MARKER_STALE_MS, digest, fixture } from "./sync-fixture.mjs";
 
 for (const scenario of ["offline edit plus remote edit", "remote delete versus local edit", "remote rename versus local edit", "local rename versus remote edit"]) {
   test(scenario + " retains both versions", async t => {
@@ -1807,4 +1807,68 @@ test("guarded creates retain exact note bytes through a second mirror pass", asy
     }
     assert.deepEqual(f.native.view().conflicts, []);
   }
+});
+
+for (const [kind, folder, name] of [
+  ["r13-check", "records", "R13 seed"],
+  ["task", "Tasks", "Plan"],
+  ["reader-annotation", "Reader/highlights", "Quote"],
+  ["manuscript", "Drafts", "Chapter"],
+]) test(`typed recovery keeps the ${kind} edit as one synced file outside the record list`, async t => {
+  const f = fixture(t);
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 11, 1, 10, 42) });
+  f.native.data.vaultId = "0a19cc-test";
+  const p = `${folder}/${name}.md`;
+  f.baseline(p);
+  f.putResource(`_types/${kind}.md`, `---\nkind: mdbase.type\nname: ${kind}\nversion: 1\nmatch:\n  path_glob: "${folder}/*.md"\nschema:\n  dialect: json-schema-2020-12\n  value: {type: object}\n---\n`);
+  const header = `---\r\ntype: ${kind}\r\nid: shared-id\r\ntitle: ${name}\r\n---\r\n`;
+  const mine = header + "offline café\r\n", theirs = header + "online\r\n";
+  f.put(p, mine); f.putRemote(p, theirs, "r2");
+  const uploads = new Map(), call = f.native.call;
+  f.native.call = async (method, ...args) => {
+    if (method === "upload") {
+      const [target, bytes] = args;
+      uploads.set(target, Buffer.from(bytes));
+      return { id: "copy-id", path: target, digest: digest(bytes), size: bytes.length, confirmed: true };
+    }
+    if (method === "uploadForget") return true;
+    if (method === "filesAll") return [...uploads].map(([path, bytes]) => ({
+      id: "copy-id", path, digest: digest(bytes), size: bytes.length, confirmed: true,
+    }));
+    return call(method, ...args);
+  };
+  assert.equal(await f.native.reconcileAll(), true);
+  assert.deepEqual([...f.remote.keys()], [p], "the original is the only record with this ID");
+  const copy = `mdbase recovery/${folder}/${name} (conflict 2026-12-01 1042 0a19cc).md.mdbase-conflict`;
+  assert.deepEqual(uploads.get(copy), Buffer.from(mine));
+  assert.deepEqual(fs.readFileSync(path.join(f.root, copy)), Buffer.from(mine));
+  assert.equal(f.read(p), theirs);
+  assert.deepEqual(f.native.view().conflicts, [{ path: p, copy }]);
+  f.native.data = await f.native.readData();
+  assert.equal(Object.values(f.native.data.conflictCopies)[0].awaitingReview, true);
+  assert.equal(Notice.latest.original, p);
+  assert.equal(Notice.latest.action.text, "Open conflict copy");
+  let opened;
+  f.native.app.workspace.getLeaf = () => ({ openFile: async file => { opened = file.path; } });
+  Notice.latest.action.onclick();
+  assert.equal(opened, copy);
+  f.put(copy, mine + "reviewed");
+  await f.native.keepConflictCopies(copy);
+  assert.deepEqual(f.native.view().conflicts, [{ path: p, copy }], "unsynced edit retained");
+  await f.native.reconcileAll();
+  assert.deepEqual(uploads.get(copy), Buffer.from(mine + "reviewed"));
+  await f.native.keepConflictCopies(copy);
+  assert.deepEqual(f.native.view().conflicts, []);
+});
+
+test("a collection that treats the recovery extension as a record keeps the original local edit", async t => {
+  const f = fixture(t), p = "Tasks/A.md";
+  f.baseline(p);
+  f.putResource("mdbase.yaml", JSON.stringify({ settings: { record_extensions: ["md", "mdbase-conflict"] } }));
+  f.putResource("_types/task.md", "---\nname: task\n---\n");
+  f.put(p, "offline task"); f.putRemote(p, "online task", "r2");
+  assert.equal(await f.native.reconcileAll(), false);
+  assert.equal(f.read(p), "offline task");
+  assert.equal(f.native.data.pathFailures[p].reason, "not_a_file_path");
+  assert.deepEqual([...f.remote.keys()], [p]);
 });

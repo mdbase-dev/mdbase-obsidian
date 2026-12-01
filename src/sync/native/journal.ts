@@ -23,8 +23,9 @@ export interface SyncState {
   // Intent is saved before writing the copy; handled only after confirmed upload.
   handledRejections?: Record<string, { path: string; hash: string; kind: "record" | "file"; copy?: string; handled?: boolean }>;
   // Retain copy identity until the original has been resolved, even for
-  // snapshot conflicts without a rejected mutation ID.
-  conflictCopies?: Record<string, { path: string; hash: string; copy: string; kind: "record" | "file" }>;
+  // snapshot conflicts without a rejected mutation ID. A completed recovery
+  // stays linked for review, but no longer authorizes a preservation retry.
+  conflictCopies?: Record<string, { path: string; hash: string; copy: string; kind: "record" | "file"; awaitingReview?: true }>;
   // What this device leaves out. Never sent anywhere; skipped paths keep no
   // synced state here, so turning one back on compares both sides afresh.
   device?: DeviceFilter;
@@ -49,7 +50,7 @@ export async function readSyncState(host: EngineHost, pluginDir: string, validPa
       || (saved.uploads !== undefined && (!object(saved.uploads) || Object.entries(saved.uploads).some(([p, u]) => !validPath(p) || !object(u) || ![u.transferId, u.mutationId].every(id => typeof id === "string" && /^[a-f0-9-]{36}$/.test(id)) || typeof u.hash !== "string")))
       || (saved.pendingPaths !== undefined && (!object(saved.pendingPaths) || Object.values(saved.pendingPaths).some(v => typeof v !== "number" || !Number.isFinite(v))))
       || (saved.pathFailures !== undefined && (!object(saved.pathFailures) || Object.values(saved.pathFailures).some((h) => !object(h) || typeof h.signature !== "string" || (h.unknown !== undefined && typeof h.unknown !== "boolean"))))
-      || (saved.conflictCopies !== undefined && (!object(saved.conflictCopies) || Object.values(saved.conflictCopies).some((h) => !object(h) || ![h.path, h.hash, h.copy].every(v => typeof v === "string" && !!v) || (h.kind !== "record" && h.kind !== "file"))))
+      || (saved.conflictCopies !== undefined && (!object(saved.conflictCopies) || Object.values(saved.conflictCopies).some((h) => !object(h) || ![h.path, h.hash, h.copy].every(v => typeof v === "string" && !!v) || (h.awaitingReview !== undefined && h.awaitingReview !== true) || (h.kind !== "record" && h.kind !== "file"))))
       || (saved.sending !== undefined && (!object(saved.sending) || Object.values(saved.sending).some(v => typeof v !== "string")))
       || (saved.handledRejections !== undefined && (!object(saved.handledRejections) || Object.values(saved.handledRejections).some((h) => !object(h) || typeof h.path !== "string" || typeof h.hash !== "string" || (h.kind !== "record" && h.kind !== "file")))))
       return false;

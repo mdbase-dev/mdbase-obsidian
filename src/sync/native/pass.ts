@@ -22,7 +22,7 @@ export async function reconcilePass(sync: NativeSync, defer: boolean, affected: 
   if (!sync.mirroring) return;
   await sync.checkOwnership();
   // Recovery journals require the original and preservation copy together.
-  if (sync.deferredRemoteMoves.size || Object.keys(sync.data.handledRejections ?? {}).length || Object.keys(sync.data.conflictCopies ?? {}).length || Object.keys(sync.data.pathFailures ?? {}).length || Object.keys(sync.data.uploads ?? {}).length) affected = undefined;
+  if (sync.deferredRemoteMoves.size || Object.keys(sync.data.handledRejections ?? {}).length || Object.values(sync.data.conflictCopies ?? {}).some(c => !c.awaitingReview) || Object.keys(sync.data.pathFailures ?? {}).length || Object.keys(sync.data.uploads ?? {}).length) affected = undefined;
   if (!affected || sync.inclusion === undefined) await sync.readInclusion();
   await sync.forgetSkipped();
   const failedBefore = new Set(Object.keys(sync.data.pathFailures ?? {}));
@@ -200,7 +200,7 @@ export async function reconcilePass(sync: NativeSync, defer: boolean, affected: 
     // as another kind (an older build sent definitions as notes) is stale.
     const signature = JSON.stringify(kind === "resource" ? [kind, l?.hash, r?.id, r?.kind, r?.revision] : [kind, l?.hash, r?.id, r?.kind, r?.revision, definitions]);
     const failure = sync.data.pathFailures?.[p];
-    const recovering = Object.values(sync.data.conflictCopies ?? {}).some(c => c.path === p) || Object.values(sync.data.handledRejections ?? {}).some(h => h.path === p);
+    const recovering = Object.values(sync.data.conflictCopies ?? {}).some(c => c.path === p && !c.awaitingReview) || Object.values(sync.data.handledRejections ?? {}).some(h => h.path === p);
     // A durable preservation journal makes replay safe even after the copy's
     // confirmation reply was lost; without it, unknown outcomes stay blocked.
     if (failure && ((failure.unknown && !r && !recovering) || (failure.signature === signature && ((!retryFailed && !recovering) || (failure.unknown && !recovering))))) continue;
