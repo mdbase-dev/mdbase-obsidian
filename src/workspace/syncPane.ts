@@ -4,7 +4,7 @@ import { Notice, Setting, setIcon } from "obsidian";
 import type { HeldFile, HoldChoice, SyncKind, SyncSnapshot } from "../sync/controller";
 import type { DirectFailure, MergePrompt, SyncTotals } from "../sync/native/plugin";
 import type { ActivityEntry, ActivityKind, CollectionInclusion } from "../sync/native/device";
-import { CHOOSE_AGAIN_HINT, errorText, holdReasonText, modeName, summarize, unlockProblemText } from "../sync/words";
+import { CHOOSE_AGAIN_HINT, errorText, holdReasonText, modeName, readyText, summarize, syncOffline, unlockProblemText, type ReadySync } from "../sync/words";
 import { renderStatus, type WorkspaceContext } from "./shared";
 
 export const DOWNLOAD_URL = "https://mdbase.dev/downloads";
@@ -313,7 +313,7 @@ export class SyncPane {
         const done = (direct?.activity ?? []).filter((e) => e.at >= started);
         const failed = direct?.failures?.length ?? 0;
         this.syncingNow = false;
-        this.syncNowResult = syncNowSummary(done, failed, failedBefore, direct?.phase.kind === "ready" && direct.statusKind !== "problem");
+        this.syncNowResult = syncNowSummary(done, failed, failedBefore, direct?.phase.kind === "ready" && direct.statusKind !== "problem", direct?.phase.sync);
         this.ctx.render();
       });
     };
@@ -843,7 +843,7 @@ export function collectionLimits(inclusion: CollectionInclusion | null): string 
 }
 
 /** What a Sync now press did, in one line. */
-export function syncNowSummary(done: ActivityEntry[], failed: number, failedBefore: number, healthy: boolean): { at: number; text: string; tone: "ok" | "attention" } {
+export function syncNowSummary(done: ActivityEntry[], failed: number, failedBefore: number, healthy: boolean, sync?: ReadySync): { at: number; text: string; tone: "ok" | "attention" } {
   const at = Date.now();
   if (!healthy) return { at, text: t`Sync stopped. See above`, tone: "attention" };
   const n = (kinds: ActivityKind[]) => done.filter((e) => kinds.includes(e.kind)).length;
@@ -860,7 +860,10 @@ export function syncNowSummary(done: ActivityEntry[], failed: number, failedBefo
     conflicts ? plural(conflicts, { one: "# file kept as two versions", other: "# files kept as two versions" }) : "",
   ].filter(Boolean);
   const problems = failed ? plural(failed, { one: "# file couldn't sync", other: "# files couldn't sync" }) : "";
-  if (!parts.length && !problems) return { at, text: t`Already up to date`, tone: "ok" };
+  if (!parts.length && !problems) {
+    if (syncOffline(sync) || sync?.pending) return { at, text: readyText(sync), tone: "attention" };
+    return { at, text: t`Already up to date`, tone: "ok" };
+  }
   const text = [...parts, problems].filter(Boolean).join(", ");
   return { at, text: text[0].toUpperCase() + text.slice(1), tone: failed > failedBefore || (failed && !parts.length) ? "attention" : "ok" };
 }

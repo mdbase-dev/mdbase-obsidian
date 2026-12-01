@@ -1914,6 +1914,31 @@ test("once synced, Sync is one status: Sync now, details folded away, and settin
   choosing.dom.window.close();
 });
 
+test("Sync now reports edits waiting offline until a later press confirms the queue is empty", async t => {
+  const f = directFixture({ kind: "ready" }, "Synced");
+  t.after(() => f.dom.window.close());
+  Object.assign((f.sync.controller as unknown as { native: object }).native, {
+    enqueue: async (work: () => Promise<void>) => work(),
+    reconcileAll: async () => {},
+  });
+  for (const [connection, health, pending, expected, tone] of [
+    ["reconnecting", "unreachable", 1, /Offline.*1 change waiting to send/, "attention"],
+    ["offline", null, 0, /Offline/, "attention"],
+    ["online", null, 1, /1 change waiting to send/, "attention"],
+    ["online", null, 0, /Already up to date/, "ok"],
+  ] as const) {
+    f.sync.set({ direct: { text: "", phase: { kind: "ready", sync: {
+      state: pending ? "saved_on_device" : "saved", connection, health, pending,
+    } } } as SyncSnapshot["direct"] });
+    f.state.render();
+    button(f.root, "Sync now").click();
+    await tick();
+    const result = f.root.querySelector(".mdbase-sync-now-result")!;
+    assert.match(result.textContent ?? "", expected);
+    assert.equal(result.getAttribute("data-tone"), tone);
+  }
+});
+
 test("sync now uses structured stop status rather than status wording", async () => {
   const f = directFixture({ kind: "ready" }, "Localized status");
   Object.assign((f.sync.controller as unknown as { native: object }).native, {

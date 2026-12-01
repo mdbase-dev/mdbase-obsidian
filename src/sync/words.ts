@@ -135,7 +135,7 @@ const STATE_REASONS = (): Record<string, string> => ({
   sync_not_eligible: t`This computer's mdbase sign-in stopped working, so sync is stopped here. Your notes here are untouched.`,
 });
 
-type ReadySync = Pick<MdbaseSync, "state" | "connection" | "pending" | "health"> & { installing?: boolean };
+export type ReadySync = Pick<MdbaseSync, "state" | "connection" | "pending" | "health"> & { installing?: boolean };
 
 /**
  * Sync can't reach mdbase from here: no network, or the service did not answer.
