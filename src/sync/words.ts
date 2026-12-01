@@ -171,6 +171,10 @@ export function summarize(s: SyncSnapshot): SyncSummary {
     if (phase.kind === "problem" && (phase.problem as { action?: unknown } | null | undefined)?.action === "sign_in") {
       return { label: t`Sign in again`, detail: text, tone: "attention", syncing: true };
     }
+    const problemInfo = phase.problem as { key?: string; title?: string } | undefined;
+    if (phase.kind === "problem" && problemInfo?.key === "collection_deleted" && problemInfo.title) {
+      return { label: problemInfo.title, detail: text, tone: "attention", syncing: true };
+    }
     // Waiting for approval is a vault that syncs here and has stopped: show it.
     if (phase.kind === "needs_approval") return { label: t`Needs approval`, detail: text, tone: "attention", syncing: true };
     // Request access again was chosen: the vault still syncs here, once approved.

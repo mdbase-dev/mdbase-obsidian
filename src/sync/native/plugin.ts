@@ -79,6 +79,7 @@ export default class NativeSync extends Component {
   jobs: Promise<unknown> = Promise.resolve(); // FS/state transactions, not an upload-lane workaround.
   root = "";
   pluginDir = "";
+  private markerWrites: Promise<void> = Promise.resolve();
   markerTimer: number | null = null;
   settleTimer: number | null = null;
   warnedPaths = new Set<string>();
@@ -166,12 +167,9 @@ export default class NativeSync extends Component {
     this.frame = this.app.workspace.containerEl.createEl("iframe", { attr: { src: this.pageUrl(), "data-mdbase-native": "1" } });
     Object.assign(this.frame.style, { position: "fixed", width: "1px", height: "1px", border: "0", left: "-10px", top: "-10px" });
     this.watchStart();
-    this.markerTimer = window.setInterval(() => { void (async () => {
-      try {
-        await this.checkOwnership();
-        if (await this.ownsMarker()) await this.writeMarker();
-      } catch (e) { this.pauseForOwnership(e); }
-    })(); }, 5000);
+    this.markerTimer = window.setInterval(() => {
+      void this.refreshMarker().catch(error => this.pauseForOwnership(error));
+    }, 5000);
     this.registerEvent(this.app.vault.on("create", f => this.onVaultChange(f, true)));
     this.registerEvent(this.app.vault.on("modify", f => this.onVaultChange(f)));
     this.registerEvent(this.app.vault.on("delete", f => this.onVaultChange(f, true)));
@@ -316,7 +314,22 @@ export default class NativeSync extends Component {
   ownsMarker(m?: unknown) { return marker.ownsMarker(this, m); }
   markerMatches(m: unknown) { return marker.markerMatches(this, m); }
   checkOwnership() { return marker.checkOwnership(this); }
-  claim(id?: string) { return marker.claim(this, id); }
+  // A heartbeat must see the journal and marker on the same side of a binding change.
+  private updateMarker(work: () => Promise<void>) {
+    const run = this.markerWrites.then(() => {
+      if (this.unloaded) throw new Error("Sync host stopped");
+      return work();
+    });
+    this.markerWrites = run.catch(() => {});
+    return run;
+  }
+  refreshMarker() {
+    return this.updateMarker(async () => {
+      await this.checkOwnership();
+      if (await this.ownsMarker()) await this.writeMarker();
+    });
+  }
+  claim(id?: string) { return this.updateMarker(() => marker.claim(this, id)); }
   writeMarker() { return marker.writeMarker(this); }
   pauseForOwnership(e: unknown) { marker.pauseForOwnership(this, e); }
   /** The marker text startup found, for Set up sync here to check it is still the same. */
@@ -449,7 +462,7 @@ export default class NativeSync extends Component {
   reportSignOut(result: SignOutResult | null | undefined) { session.reportSignOut(this, result); }
   get canChooseAgain(): boolean { return session.canChooseAgain(this); }
   chooseAgain() { return session.chooseAgain(this); }
-  releaseCollection() { return session.releaseCollection(this); }
+  releaseCollection() { return this.updateMarker(() => session.releaseCollection(this)); }
   handover() { return session.handover(this); }
   async startMirror() {
     this.mirroring = true;

@@ -157,9 +157,12 @@ export class SyncPane {
       } else if (phase === "needs_unlock") {
         this.renderUnlock(root, s.direct.phase);
       } else if (phase === "choosing") {
+        const hasChoices = Boolean(s.direct.phase.collections?.length);
+        const buttons: [string, string, boolean, () => void][] = [];
+        if (hasChoices) buttons.push(["choose-collection", t`Choose collection`, true, () => native.choose()]);
         this.actions(root, [
-          ["choose-collection", t`Choose collection`, true, () => native.choose()],
-          ["add-a-collection", t`Add a collection`, false, () => this.run(() => native.addCollection())],
+          ...buttons,
+          ["add-a-collection", t`Add a collection`, !hasChoices, () => this.run(() => native.addCollection())],
           ["sign-out", t`Sign out`, false, () => this.run(() => native.signOut())],
         ]);
       } else if (phase === "ready") {
@@ -198,7 +201,8 @@ export class SyncPane {
         else if (step === "choose") {
           buttons.push(["choose-another-collection", t`Choose another collection`, true, () => this.run(() => native.chooseAgain())]);
           // Unavailable or access removed may come back; a deleted collection won't.
-          if (problem?.key !== "collection_deleted") buttons.push(["try-again", t`Try again`, false, () => this.run(() => native.retry())]);
+          if (problem?.key === "collection_deleted") buttons.push(["sign-out", t`Sign out`, false, () => this.run(() => native.signOut())]);
+          else buttons.push(["try-again", t`Try again`, false, () => this.run(() => native.retry())]);
         }
         // Nothing synced and nothing waiting: signing out can't lose anything.
         // With the SDK's Worker gone, the controller restarts the host first.

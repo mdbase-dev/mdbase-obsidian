@@ -180,12 +180,19 @@ offer no button, and the message says what to do.
 
 `choose_collection` (collection deleted, access removed, unavailable) offers
 **Choose another collection**, plus **Try again** unless the collection was
-deleted. It releases the vault: the journal is cleared except the vault's
-identity and device choices, the marker's collection is cleared, and the SDK's
+deleted. A deleted collection also offers **Sign out** directly. Releasing a
+collection clears its journal entries and the collection ID in the marker. The
+vault keeps its ownership timestamp and device choices. The SDK's
 `chooseAnother()` lists the collections. Files are not touched. The next
 collection is not picked automatically, even when it is the only one, and its
 first pass compares every file afresh: identical files are remembered, differing
 ones get a conflict copy, and a collection that already has notes asks first.
+If there are no other approved collections, **Add a collection** opens approval.
+
+A vault already released by 0.6.1 can have an Obsidian marker without an
+ownership timestamp. After updating, open Sync and choose **Set up sync here**
+to reclaim it. When Obsidian has restarted in another process, this action
+becomes available once the old heartbeat is more than ten minutes old.
 
 ## Sign out
 

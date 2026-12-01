@@ -1760,7 +1760,7 @@ test("each sync engine action gets a fitting button, or none", () => {
   for (const action of ["update_app", "free_space", "set_up", "contact_support", "none"]) assert.deepEqual(labels({ action }), [], action);
   // Unavailable or access removed may come back; a deleted collection won't (issue 60).
   assert.deepEqual(labels({ action: "choose_collection", key: "collection_unavailable" }), ["Choose another collection", "Try again"]);
-  assert.deepEqual(labels({ action: "choose_collection", key: "collection_deleted" }), ["Choose another collection"]);
+  assert.deepEqual(labels({ action: "choose_collection", key: "collection_deleted" }), ["Choose another collection", "Sign out"]);
 });
 
 test("when sign-in broke before anything was bound, Start over is the primary step and Restart sync the lesser one (prod retest 2)", async () => {
@@ -1877,12 +1877,15 @@ test("changes mdbase settled on its own can be checked, and a property switched"
 });
 
 test("a deleted collection isn't a dead end: Choose another collection, notes kept (issue 60)", async () => {
-  const f = directFixture({ kind: "problem", collectionId: "c", problem: { key: "collection_deleted", action: "choose_collection" } }, "Sync stopped. This collection was deleted, so it can't be opened any more. Choose another collection.");
+  const f = directFixture({ kind: "problem", collectionId: "c", problem: { key: "collection_deleted", title: "Collection deleted", action: "choose_collection" } }, "Sync stopped. This collection was deleted, so it can't be opened any more. Choose another collection.");
   assert.ok(button(f.root, "Choose another collection").classList.contains("mod-cta"));
   assert.match(f.text(), /Your notes stay in this vault/);
   button(f.root, "Choose another collection").click();
   await tick();
-  assert.deepEqual(f.calls, ["chooseAgain"]);
+  button(f.root, "Sign out").click();
+  await tick();
+  assert.deepEqual(f.calls, ["chooseAgain", "signOut"]);
+  assert.equal(f.root.querySelector(".mdbase-sync-heading h2")?.textContent, "Collection deleted");
   f.dom.window.close();
 });
 
@@ -1910,6 +1913,8 @@ test("once synced, Sync is one status: Sync now, details folded away, and settin
   assert.equal(f.settingsOpened(), 1);
   f.dom.window.close();
   const choosing = directFixture({ kind: "choosing", collections: [] }, "Choose the collection to sync with this vault.");
+  assert.ok(button(choosing.root, "Add a collection").classList.contains("mod-cta"));
+  assert.equal(Array.from(choosing.root.querySelectorAll("button")).some(b => b.textContent === "Choose collection"), false);
   button(choosing.root, "Sign out").click();
   await tick();
   assert.deepEqual(choosing.calls, ["signOut"]);

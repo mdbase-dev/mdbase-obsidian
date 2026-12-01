@@ -62,6 +62,7 @@ export interface SyncSnapshot {
     statusKind?: "busy" | "problem";
     phase: {
       kind: string; sync?: Pick<MdbaseSync, "state" | "connection" | "pending" | "health" | "live" | "holds" | "conflicts"> & { installing?: boolean }; problem?: unknown;
+      collections?: NativeSync["phase"]["collections"];
       /** A Private collection waiting for its key: how the account unlocks it. */
       unlock?: { mode: "password" | "strict" | "none"; unlocking: boolean; name: string | null } | null;
       /** Still starting after the plugin stopped waiting: offer Restart sync. */
