@@ -3,7 +3,7 @@ import { t } from "@lingui/core/macro";
 // copy before the remote side wins the original path, and a rejected write is
 // acknowledged only once its exact bytes are proven preserved.
 import { Notice } from "obsidian";
-import { conflictPath } from "./reconcile";
+import { conflictPath, reconcileDecision } from "./reconcile";
 import { chooseRejectedWrite } from "./choosers";
 import type NativeSync from "./plugin";
 import type { LocalFile, Remote } from "./plugin";
@@ -52,7 +52,13 @@ export async function keepConflictCopies(sync: NativeSync, copyPath: string) {
     for (const [key, copy] of Object.entries(sync.data.conflictCopies ?? {})) if (copy.copy === copyPath) {
       const remote = remotes.get(copy.copy), local = await sync.local(copy.copy);
       const original = remotes.get(copy.path), current = await sync.local(copy.path);
-      if (remote?.confirmed !== true || remote.hash !== copy.hash || local?.hash !== copy.hash || !sync.data.paths[copy.path] || original?.confirmed !== true || !current || original.hash !== current.hash) {
+      // After a person edits the preserved file, its synced journal entry
+      // identifies the current revision. A rejection still awaiting proof
+      // of the preserved bytes must keep its original evidence.
+      const syncedEdit = reconcileDecision(sync.data.paths[copy.copy], local?.hash, remote) === "none"
+        && !Object.values(sync.data.handledRejections ?? {}).some(h => h.copy === copy.copy && !h.handled);
+      if (!local || remote?.confirmed !== true || local.hash !== remote.hash || (local.hash !== copy.hash && !syncedEdit)
+        || !sync.data.paths[copy.path] || original?.confirmed !== true || !current || original.hash !== current.hash) {
         new Notice(t`mdbase: both files must finish syncing before keeping them.`); return;
       }
       delete sync.data.conflictCopies![key];

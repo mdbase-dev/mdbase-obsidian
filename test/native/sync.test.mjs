@@ -55,6 +55,42 @@ test("remote rename preserves an untracked, unindexed occupant and syncs unrelat
   assert.equal(f.read(copies[0].copy), occupant); assert.equal(f.read("target.md"), "base");
   assert.equal(f.remote.get(copies[0].copy).document, occupant);
 });
+test("Keep both accepts a synced edit to the preservation copy", async t => {
+  const f = fixture(t);
+  f.baseline();
+  f.put("target.md", "local occupant");
+  f.remote.delete("note.md");
+  f.putRemote("target.md", "base", "r2");
+  await f.pass();
+
+  const conflicts = f.native.view().conflicts;
+  assert.equal(conflicts.length, 1);
+  const [{ copy }] = conflicts;
+  f.put(copy, "reviewed draft");
+  await f.native.keepConflictCopies(copy);
+  assert.deepEqual(f.native.view().conflicts, conflicts, "the edit is still local");
+
+  await f.pass();
+  const synced = f.remote.get(copy);
+  assert.equal(synced.document, "reviewed draft");
+  f.remote.set(copy, { ...synced, confirmed: false });
+  await f.native.keepConflictCopies(copy);
+  assert.deepEqual(f.native.view().conflicts, conflicts, "optimistic bytes are insufficient");
+  f.remote.set(copy, { ...synced, id: "replacement" });
+  await f.native.keepConflictCopies(copy);
+  assert.deepEqual(f.native.view().conflicts, conflicts, "a different item has the same bytes");
+  f.remote.set(copy, synced);
+  f.native.data.handledRejections = { pending: { path: "target.md", hash: digest("local occupant"), kind: "record", copy } };
+  await f.native.keepConflictCopies(copy);
+  assert.deepEqual(f.native.view().conflicts, conflicts, "a pending rejection still needs the preserved bytes");
+  delete f.native.data.handledRejections.pending;
+  await f.native.keepConflictCopies(copy);
+  assert.deepEqual(f.native.view().conflicts, []);
+  assert.equal(f.read(copy), "reviewed draft");
+  assert.equal(f.remote.get(copy).document, "reviewed draft");
+  assert.equal(f.read("target.md"), "base");
+  assert.equal(f.remote.get("target.md").document, "base");
+});
 for (const vacated of ["moved", "deleted"]) test(`remote rename onto a tracked path ${vacated} in the batch converges within two passes`, async t => {
   const f = fixture(t); f.baseline();
   f.put("target.md", "old target");
