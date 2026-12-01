@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { Notice, PluginSettingTab, SuggestModal, TFolder } from "obsidian";
 import { MdbaseSettingTab } from "../src/settingsTab";
@@ -97,6 +98,17 @@ const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 for (const version of ["1.14.4", "1.11.4"]) {
   const fixture = (initial?: SyncSnapshot) => createFixture(version, initial);
+
+  test(`${version}: all four preference switches can wrap below their labels`, () => {
+    const f = fixture();
+    const style = f.dom.window.document.createElement("style");
+    style.textContent = readFileSync("styles.css", "utf8");
+    f.dom.window.document.head.appendChild(style);
+    const rows = Array.from(f.root.querySelectorAll("input[type='checkbox']"), toggle => toggle.closest(".setting-item")!);
+    assert.equal(rows.length, 4);
+    for (const row of rows) assert.equal(f.dom.window.getComputedStyle(row).flexWrap, "wrap");
+    f.dom.window.close();
+  });
 
   test(`${version}: sync settings show status, account and collection in plain words`, () => {
     const f = fixture();

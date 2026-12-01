@@ -66,7 +66,7 @@ export class MdbaseSettingTab extends PluginSettingTab {
     const definitions: (SearchableSetting | SearchableGroup)[] = [{
       name: t`Validate notes automatically`,
       desc: t`Check notes against their types when they are opened or saved.`,
-      render: setting => { setting.addToggle((toggle) =>
+      render: setting => { setting.setClass("mdbase-setting-toggle").addToggle((toggle) =>
         toggle.setValue(plugin.settings.validateOnSave || plugin.settings.validateOnOpen).onChange(async (value) => {
           plugin.settings.validateOnSave = value;
           plugin.settings.validateOnOpen = value;
@@ -80,7 +80,7 @@ export class MdbaseSettingTab extends PluginSettingTab {
       name: t`Show validation notices`,
       desc: t`Notify when saving a note with issues.`,
       visible: () => plugin.settings.validateOnSave,
-      render: setting => { setting.addToggle((toggle) =>
+      render: setting => { setting.setClass("mdbase-setting-toggle").addToggle((toggle) =>
         toggle.setValue(plugin.settings.showNoticeOnSave).onChange(async (value) => {
           plugin.settings.showNoticeOnSave = value;
           await plugin.saveSettings();
@@ -91,7 +91,7 @@ export class MdbaseSettingTab extends PluginSettingTab {
     definitions.push({
       name: t`Suggest links when typing @`,
       desc: t`In a note, type @ to link to a note, or to create one of a type and link to it.`,
-      render: setting => { setting.addToggle((toggle) =>
+      render: setting => { setting.setClass("mdbase-setting-toggle").addToggle((toggle) =>
         toggle.setValue(plugin.settings.linkSuggestions).onChange(async (value) => {
           plugin.settings.linkSuggestions = value;
           await plugin.saveSettings();
@@ -102,7 +102,7 @@ export class MdbaseSettingTab extends PluginSettingTab {
     definitions.push({
       name: t`Allow plugin integrations`,
       desc: t`Let other installed plugins exchange mdbase events and actions in this vault.`,
-      render: setting => { setting.addToggle((toggle) =>
+      render: setting => { setting.setClass("mdbase-setting-toggle").addToggle((toggle) =>
         toggle.setValue(plugin.settings.interopEnabled).onChange(async (value) => {
           plugin.settings.interopEnabled = value;
           await plugin.saveSettings();
@@ -259,7 +259,7 @@ export class MdbaseSettingTab extends PluginSettingTab {
       definitions.push({
         name,
         desc: collectionOff ? t`Not synced in this collection. Change this in the mdbase app.` : desc,
-        render: setting => { setting.addToggle((toggle) => toggle
+        render: setting => { setting.setClass("mdbase-setting-toggle").addToggle((toggle) => toggle
           .setValue(!collectionOff && !device.skip.includes(media))
           .setDisabled(collectionOff)
           .onChange((on) => save((current) => ({ ...current, skip: on ? current.skip.filter((m) => m !== media) : [...current.skip, media] })))); },
