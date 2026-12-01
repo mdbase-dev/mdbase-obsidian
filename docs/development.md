@@ -146,6 +146,9 @@ English for any other language. It uses the shared `@mdbase-dev/i18n` kit
 - **Quick fixes:** quick fixes target exact nested properties, preserve sibling
   data, and use Obsidian's atomic file processing API. Ambiguous legacy nested
   paths get no automatic fix.
+- **Typed note creation:** In a hosted collection, the form previews creation
+  rules against the entered values for validation. It submits the original
+  fields so the collection assigns the persisted lifecycle values.
 - **Validation:** validation reports coverage and freshness, not only an issue
   list. A stopped scan doesn't claim to be complete.
 - **Transfers:** transfer review searches and paginates the full plan, and
