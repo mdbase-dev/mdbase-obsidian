@@ -115,7 +115,7 @@ test("a move into a collection exclusion stays local and a move back out publish
   fs.renameSync(path.join(f.root, hidden), path.join(f.root, visible));
   await f.native.renameLocal(new TFile(visible), hidden);
   assert.equal(await f.pass(), true);
-  assert.deepEqual(writes.slice(1), [["create", visible, edited]]);
+  assert.deepEqual(writes.slice(1), [["create", visible, edited, "external"]]);
   assert.deepEqual([...f.remote.keys()], [visible]);
   assert.equal(f.remote.get(visible).document, edited);
   assert.equal(f.native.data.paths[visible]?.hash, digest(edited));

@@ -104,13 +104,12 @@ export async function push(sync: NativeSync, p: string, l: LocalFile, r?: Remote
     try {
       next = kind === "resource"
         ? await sync.call("resourcePut", p, doc, r?.revision)
-        : r ? await sync.call("replace", r.id, { path: r.path, doc: r.document! }, { path: p, doc }, r.revision) : await sync.call("create", p, doc);
+        : r ? await sync.call("replace", r.id, { path: r.path, doc: r.document! }, { path: p, doc }, r.revision) : await sync.call("create", p, doc, "external");
     } catch (e: unknown) {
       // A definite refusal or conflict means the text didn't land.
       if (isRefusal(e) || isConflict(e)) { delete sync.data.sending[p]; await sync.persist(); }
       throw e;
     }
-    delete sync.data.sending[p]; // remember() below persists
   } else {
     const uploads = sync.data.uploads ??= Object.create(null) as NonNullable<SyncState["uploads"]>;
     if (!uploads[p]) {
@@ -132,11 +131,15 @@ export async function push(sync: NativeSync, p: string, l: LocalFile, r?: Remote
     // on_create or on_update). Reflect the authoritative document back into
     // the vault before remembering the new revision so local and remote agree.
     await sync.pull(p, remote, l.hash);
+    if (sync.data.sending && p in sync.data.sending) { delete sync.data.sending[p]; sync.persistSoon(); }
     sync.log(`pushed ${kind} (${l.bytes.length} bytes); reflected collection update`);
     return;
   }
+  const clearedSending = kind !== "file" && !!sync.data.sending && p in sync.data.sending;
+  if (clearedSending) delete sync.data.sending![p];
   // Only identity and revision are kept; a note's reply may omit its text.
   sync.remember(p, remote, l.hash);
+  if (clearedSending) sync.persistSoon();
   sync.log(`pushed ${kind} (${l.bytes.length} bytes)${"via" in next && next.via ? ` via ${next.via}` : ""}`);
 }
 export function uploadPath(sync: NativeSync, id: string) {
@@ -222,7 +225,12 @@ export async function pullFile(sync: NativeSync, p: string, r: Remote, expectedH
       await sync.assertMirror(); sync.assertDiskPath(p);
       if (isRecoveryFile(p) && sync.editorViews(p).length) {
         await sync.put(p, await sync.host.readBytes(staged), current?.hash);
-      } else await sync.host.publish(staged, sync.host.join(sync.root, p), current?.hash, r.digest!, () => sync.checkOwnership(), () => sync.publicationGuard(p, current?.hash));
+      } else {
+        sync.writingPaths.add(p);
+        try {
+          await sync.host.publish(staged, sync.host.join(sync.root, p), current?.hash, r.digest!, () => sync.checkOwnership(), () => sync.publicationGuard(p, current?.hash));
+        } finally { sync.writingPaths.delete(p); }
+      }
       sync.remember(p, r, r.digest!);
     },
   });

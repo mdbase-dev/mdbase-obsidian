@@ -35,7 +35,7 @@ export async function preserveConflict(sync: NativeSync, p: string, l: LocalFile
     do {
       copy = conflictPath(p, stamp, ` ${device}${n++ ? ` ${n}` : ""}`);
       if (recoverRecord) copy = `${RECOVERY_FOLDER}/${copy}.${RECOVERY_EXTENSION}`;
-    } while (await sync.local(copy) || remotes.has(copy));
+    } while (await sync.local(copy) || await sync.host.exists(sync.host.join(sync.root, copy)) || remotes.has(copy));
     remote = undefined;
   }
   if (isRecoveryFile(copy)) {

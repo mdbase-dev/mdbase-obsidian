@@ -66,7 +66,10 @@ export async function reconcilePass(sync: NativeSync, defer: boolean, affected: 
     try {
     const l = await sync.local(from);
     const tracked = sync.data.paths[r.path];
-    let occupied = !!tracked || !!sync.app.vault.getAbstractFileByPath(sync.vaultPath(r.path)) || await sync.host.exists(sync.host.join(sync.root, r.path));
+    // On case-insensitive filesystems (Windows/macOS), a case-only rename's destination
+    // resolves to the source file itself; do not treat it as an untracked occupant.
+    const sameCaseInsensitiveFile = !!l && r.path.toLowerCase() === from.toLowerCase() && sync.host.actualPath?.(sync.vaultPath(r.path)) === from;
+    let occupied = !!tracked || (!sameCaseInsensitiveFile && (!!sync.app.vault.getAbstractFileByPath(sync.vaultPath(r.path)) || await sync.host.exists(sync.host.join(sync.root, r.path))));
     if (!tracked && occupied && k.id === r.id && k.kind === r.kind) {
       if (l && !l.f) throw Object.assign(new Error("Waiting for vault index before remote rename"), { code: "vault_index_pending" });
       const occupant = await sync.local(r.path);

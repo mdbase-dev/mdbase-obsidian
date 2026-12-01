@@ -1,7 +1,7 @@
 // The SDK host page. Runs in a loopback iframe inside Obsidian so the SDK sees a
 // native app origin (http://127.0.0.1:<vault port>). Owns the WASM replica; the plugin
 // drives it over postMessage and does all vault IO.
-import { createMdbase, type ChangesWatch, type MdbaseClient, type Write, type RecordView, type FileView } from "@mdbase-dev/sdk";
+import { createMdbase, uuidv7, type ChangesWatch, type MdbaseClient, type MutationSource, type Write, type WriteOptions, type RecordView, type FileView } from "@mdbase-dev/sdk";
 import { engineManifest } from "./declaration";
 import { errorInfo, isObject, type CallMessage } from "./protocol";
 import { encode, hash } from "./encoding";
@@ -11,7 +11,10 @@ import { RetryUploads } from "./upload";
 // note syncs and its issues are reported on read. `validation` needs an SDK and
 // replica with the submit validation param; older ones ignore it and refuse
 // invalid notes as invalid_record.
-const SYNC_WRITE: { validation?: "off" | "warn" | "error" } = { validation: "warn" };
+const SYNC_WRITE: WriteOptions = { validation: "warn" };
+// Mirroring observed on-disk vault files uses `source: "external"` so collection
+// lifecycle (on_create / on_update) never rewrites existing vault notes.
+const EXTERNAL_SYNC_WRITE: WriteOptions = { ...SYNC_WRITE, source: "external" };
 const embedded = (window as typeof window & { mdbaseHost?: { namespace: string; collection?: string; origin?: string; capability?: string; workerUrl: string } }).mdbaseHost;
 declare const __MDBASE_ENVIRONMENT__: "lab" | "staging" | "production";
 const origin = embedded?.origin ?? location.origin;
@@ -243,12 +246,17 @@ export const methods = {
     await watch.ready;
     return true;
   },
-  create: async (path: string, document: string) => {
+  create: async (path: string, document: string, source: MutationSource = "api") => {
+    if (source === "external") {
+      const id = uuidv7();
+      const w = await confirmed(await records().submit([{ kind: "document", id, new: { path, doc: document } }], EXTERNAL_SYNC_WRITE));
+      return written(w, id, { path, revision: hash(encode(document)) });
+    }
     const w = await confirmed(await records().create({ path, document }, SYNC_WRITE));
     return written(w, w.recordId, { path, revision: hash(encode(document)) });
   },
   replace: async (id: string, base: { path: string; doc: string }, next: { path: string; doc: string }, revision: string) => {
-    const w = await confirmed(await records().submit([{ kind: "document", id, base, new: next, ifRevision: revision }], SYNC_WRITE));
+    const w = await confirmed(await records().submit([{ kind: "document", id, base, new: next, ifRevision: revision }], EXTERNAL_SYNC_WRITE));
     return written(w, id, { path: next.path, revision: hash(encode(next.doc)) });
   },
   // The collection's file policy (which attachments sync, for every device).

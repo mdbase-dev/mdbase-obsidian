@@ -98,12 +98,12 @@ for (const vacated of ["moved", "deleted"]) test(`remote rename onto a tracked p
   f.remote.delete("note.md"); f.putRemote("target.md", "base", "r2");
   if (vacated === "moved") f.putRemote("vacated.md", "old target", "r2", "target-id");
   f.putRemote("incoming.md", "independent", "r1", "incoming");
-  assert.equal(await f.native.reconcileAll(), false);
+  assert.equal(await f.pass(), false);
   assert.equal(f.native.data.paths["note.md"].id, "original");
   assert.equal(f.read("note.md"), "base");
   assert.equal(f.read("incoming.md"), "independent");
   assert.equal(Object.keys(f.native.data.pathFailures ?? {}).length, 0);
-  assert.equal(await f.native.reconcileAll(false, new Set(["incoming.md"])), true);
+  assert.equal(await f.pass(false, new Set(["incoming.md"])), true);
   assert.equal(f.read("target.md"), "base");
   assert.equal(fs.existsSync(path.join(f.root, "note.md")), false);
   if (vacated === "moved") assert.equal(f.read("vacated.md"), "old target");
