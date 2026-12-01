@@ -38,6 +38,8 @@ export interface EngineHost {
   writeBytes(file: string, bytes: Uint8Array, exclusive?: boolean): HostResult<void>;
   mkdir(directory: string): HostResult<void>;
   exists(file: string): HostResult<boolean>;
+  /** Exact on-disk vault-relative NFC path if present (for case-insensitive filesystems), or null if absent. */
+  actualPath?(file: string): string | null;
   remove(file: string): HostResult<void>;
   rename(from: string, to: string): HostResult<void>;
   list(directory: string): HostResult<HostEntry[]>;

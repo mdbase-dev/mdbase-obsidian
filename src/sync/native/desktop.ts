@@ -7,6 +7,11 @@ import { vaultNamespace } from "./host";
 import packedAssets from "embedded:assets";
 
 const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".wasm": "application/wasm" };
+const IO_CHUNK_BYTES = 64 * 1024;
+const INLINE_STAGED_LIMIT = 64 * 1024;
+const ROLLBACK_LIMIT = 16 * 1024 * 1024;
+const LINK_FALLBACK_CODES = new Set(["EXDEV", "EPERM", "ENOTSUP", "ENOSYS", "EOPNOTSUPP", "EINVAL", "EMLINK", "EACCES"]);
+const FSYNC_UNSUPPORTED_CODES = new Set(["EINVAL", "ENOSYS", "ENOTSUP", "EOPNOTSUPP"]);
 export class DesktopHost implements EngineHost {
   private readonly fs = nativeModule<typeof import("node:fs")>("fs");
   private readonly path = nativeModule<typeof import("node:path")>("path");
@@ -21,6 +26,7 @@ export class DesktopHost implements EngineHost {
   server: import("node:http").Server | null = null;
   private closing: Promise<void> | null = null;
   private origin = "";
+  private realRoot: string | null = null;
   private assets = new Map<string, Buffer>();
   private served = new Set<string>();
   constructor(app: App, manifest: PluginManifest) {
@@ -54,6 +60,45 @@ export class DesktopHost implements EngineHost {
   writeBytes(file: string, bytes: Uint8Array, exclusive = false) { this.fs.writeFileSync(file, bytes, { flag: exclusive ? "wx" : "w", mode: 0o600 }); }
   mkdir(directory: string) { this.fs.mkdirSync(directory, { recursive: true }); }
   exists(file: string) { return this.fs.existsSync(file); }
+  private resolveRealPath(file: string): string {
+    return typeof this.fs.realpathSync.native === "function" ? this.fs.realpathSync.native(file) : this.fs.realpathSync(file);
+  }
+  actualPath(file: string): string | null {
+    const full = this.join(this.root, file);
+    let actual: string;
+    try { actual = this.resolveRealPath(full); }
+    catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ENOTDIR") return null;
+      throw error;
+    }
+    const rootReal = this.realRoot ?? (this.realRoot = this.resolveRealPath(this.root));
+    const prefix = rootReal.endsWith(this.path.sep) ? rootReal : `${rootReal}${this.path.sep}`;
+    if (!actual.startsWith(prefix)) return null;
+    return actual.slice(prefix.length).split(this.path.sep).join("/").normalize("NFC");
+  }
+  private isCaseCollision(target: string): boolean {
+    const relRaw = this.path.relative(this.root, target);
+    if (!relRaw || relRaw.startsWith("..") || this.path.isAbsolute(relRaw)) return false;
+    const rel = relRaw.split(this.path.sep).join("/").normalize("NFC");
+    const actual = this.actualPath(rel);
+    return actual !== null && actual !== rel;
+  }
+  private writeAllSync(fd: number, bytes: Uint8Array, position: number): number {
+    let offset = 0;
+    while (offset < bytes.length) {
+      const written = this.fs.writeSync(fd, bytes, offset, bytes.length - offset, position + offset);
+      if (written <= 0) throw new Error("Short write during publication");
+      offset += written;
+    }
+    return position + offset;
+  }
+  private fsyncBestEffort(fd: number) {
+    try { this.fs.fsyncSync(fd); }
+    catch (error) {
+      if (!FSYNC_UNSUPPORTED_CODES.has((error as NodeJS.ErrnoException).code ?? "")) throw error;
+    }
+  }
   remove(file: string) { this.fs.unlinkSync(file); }
   rename(from: string, to: string) { this.fs.renameSync(from, to); }
   list(directory: string) { return this.fs.readdirSync(directory, { withFileTypes: true }).map(entry => ({ name: entry.name, directory: entry.isDirectory(), file: entry.isFile() })); }
@@ -71,15 +116,154 @@ export class DesktopHost implements EngineHost {
     validate(marker); this.checkLock();
   }
   hash(bytes: Uint8Array) { return `sha256:${this.crypto.createHash("sha256").update(bytes).digest("hex")}`; }
-  async publish(staged: string, target: string, expectedHash: string | undefined, _digest: string, guard: () => HostResult<void>, active?: () => void) {
-    const checked = guard();
-    if (checked) await checked;
-    let current: string | undefined;
-    try { current = this.hash(new Uint8Array(this.fs.readFileSync(target))); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-    if (current !== expectedHash) throw Object.assign(new Error("Local file changed before publication; retained"), { code: "local_changed" });
-    active?.();
-    this.fs.renameSync(staged, target);
+  async publish(staged: string, target: string, expectedHash: string | undefined, digest: string, guard: () => HostResult<void>, active?: () => void) {
+    const localChanged = () => Object.assign(new Error("Local file changed before publication; retained"), { code: "local_changed" });
+    const symlinkRefused = () => Object.assign(new Error("Symlink mirror path refused"), { code: "unsafe_symlink" });
+    const caseCollision = () => Object.assign(new Error("Case-colliding local file exists; retained"), { code: "case_collision" });
+    const readFlags = this.fs.constants.O_RDONLY | (this.fs.constants.O_NOFOLLOW ?? 0);
+    let stagedFd: number | null = this.fs.openSync(staged, readFlags);
+    const closeStaged = () => {
+      if (stagedFd !== null) {
+        const fd = stagedFd;
+        stagedFd = null;
+        this.fs.closeSync(fd);
+      }
+    };
+    try {
+      // Verify staged bytes match the expected digest before running guards or touching target.
+      const stagedHash = this.crypto.createHash("sha256");
+      const chunk = Buffer.allocUnsafe(IO_CHUNK_BYTES);
+      const inlineChunks: Buffer[] = [];
+      let stagedSize = 0;
+      for (;;) {
+        const read = this.fs.readSync(stagedFd, chunk, 0, chunk.length, stagedSize);
+        if (read === 0) break;
+        const slice = chunk.subarray(0, read);
+        stagedHash.update(slice);
+        stagedSize += read;
+        if (stagedSize <= INLINE_STAGED_LIMIT) inlineChunks.push(Buffer.from(slice));
+        else inlineChunks.length = 0;
+      }
+      if (`sha256:${stagedHash.digest("hex")}` !== digest) {
+        throw new Error("Downloaded file digest mismatch before publication");
+      }
+      const inlineBytes = stagedSize <= INLINE_STAGED_LIMIT ? Buffer.concat(inlineChunks, stagedSize) : null;
+      if (inlineBytes !== null && expectedHash !== undefined) closeStaged();
+
+      const checked = guard();
+      if (checked) await checked;
+
+      if (expectedHash === undefined) {
+        // Brand-new file: publish atomically without overwriting a concurrent creator.
+        let existingStat: import("node:fs").Stats | null = null;
+        try { existingStat = this.fs.lstatSync(target); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+        if (existingStat) {
+          if (existingStat.isSymbolicLink()) throw symlinkRefused();
+          if (this.isCaseCollision(target)) throw caseCollision();
+          throw localChanged();
+        }
+        active?.();
+        closeStaged();
+        try {
+          this.fs.linkSync(staged, target);
+          try { this.fs.unlinkSync(staged); }
+          catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code === "EEXIST") {
+            if (this.isCaseCollision(target)) throw caseCollision();
+            throw localChanged();
+          }
+          if (!LINK_FALLBACK_CODES.has(code ?? "")) throw error;
+          if (this.fs.existsSync(target)) {
+            if (this.isCaseCollision(target)) throw caseCollision();
+            throw localChanged();
+          }
+          this.fs.renameSync(staged, target);
+        }
+        return;
+      }
+
+      // Existing file: verify through the opened handle and overwrite in place
+      // so the OS preserves file identity (inode/file ID) and creation time (birthtime / file.ctime).
+      let stat: import("node:fs").Stats;
+      try { stat = this.fs.lstatSync(target); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") throw localChanged();
+        throw error;
+      }
+      if (stat.isSymbolicLink()) throw symlinkRefused();
+      if (this.isCaseCollision(target)) throw localChanged();
+
+      const rwFlags = this.fs.constants.O_RDWR | (this.fs.constants.O_NOFOLLOW ?? 0);
+      let targetFd: number;
+      try { targetFd = this.fs.openSync(target, rwFlags); }
+      catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "ENOENT") throw localChanged();
+        if (code === "ELOOP") throw symlinkRefused();
+        throw error;
+      }
+      try {
+        if (!this.fs.fstatSync(targetFd).isFile()) throw new Error("Target is not a regular file");
+        const targetHash = this.crypto.createHash("sha256");
+        const rollbackChunks: Buffer[] = [];
+        let targetSize = 0;
+        let keepRollback = true;
+        for (;;) {
+          const read = this.fs.readSync(targetFd, chunk, 0, chunk.length, targetSize);
+          if (read === 0) break;
+          const slice = chunk.subarray(0, read);
+          targetHash.update(slice);
+          targetSize += read;
+          if (keepRollback) {
+            if (targetSize <= ROLLBACK_LIMIT) rollbackChunks.push(Buffer.from(slice));
+            else { rollbackChunks.length = 0; keepRollback = false; }
+          }
+        }
+        if (`sha256:${targetHash.digest("hex")}` !== expectedHash) throw localChanged();
+
+        // No await between active() and completing the write: newer editor
+        // changes must be rejected before a single byte of target is mutated.
+        active?.();
+
+        try {
+          let written = 0;
+          if (inlineBytes !== null) {
+            written = this.writeAllSync(targetFd, inlineBytes, 0);
+          } else {
+            if (stagedFd === null) throw new Error("Staged file handle closed unexpectedly");
+            let stagedPos = 0;
+            for (;;) {
+              const read = this.fs.readSync(stagedFd, chunk, 0, chunk.length, stagedPos);
+              if (read === 0) break;
+              written = this.writeAllSync(targetFd, chunk.subarray(0, read), written);
+              stagedPos += read;
+            }
+          }
+          this.fs.ftruncateSync(targetFd, written);
+          this.fsyncBestEffort(targetFd);
+        } catch (writeError) {
+          if (keepRollback) {
+            try {
+              let restored = 0;
+              for (const part of rollbackChunks) restored = this.writeAllSync(targetFd, part, restored);
+              this.fs.ftruncateSync(targetFd, targetSize);
+              this.fsyncBestEffort(targetFd);
+            } catch { /* best-effort rollback */ }
+          }
+          throw writeError;
+        }
+      } finally {
+        this.fs.closeSync(targetFd);
+      }
+      closeStaged();
+      try { this.fs.unlinkSync(staged); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    } finally {
+      closeStaged();
+    }
   }
   stageDownload = stageDownload;
   close(): Promise<void> {

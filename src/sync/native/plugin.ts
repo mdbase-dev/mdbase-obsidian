@@ -717,9 +717,12 @@ export default class NativeSync extends Component {
   }
   async local(p: string) {
     if (!this.accessiblePath(p)) return undefined;
-    const f = this.app.vault.getAbstractFileByPath(this.vaultPath(p));
+    const vp = this.vaultPath(p);
+    const actual = this.host.actualPath?.(vp);
+    if (actual !== undefined && actual !== vp) return undefined;
+    const f = this.app.vault.getAbstractFileByPath(vp);
     try {
-      const diskBytes = await this.host.readBytes(this.host.join(this.root, this.vaultPath(p)));
+      const diskBytes = await this.host.readBytes(this.host.join(this.root, vp));
       const unsupportedEncoding = (this.kindOf(p) !== "file" || isRecoveryFile(p)) && !validUtf8(diskBytes);
       // Never let an editor's replacement-character decode masquerade as the
       // original invalid disk bytes. Snapshot buffers AFTER asynchronous IO.

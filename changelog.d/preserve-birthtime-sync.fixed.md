@@ -1,0 +1,1 @@
+Desktop sync now updates existing notes and attachments in place so OS creation dates (`file.ctime`) and file identities are preserved, mirrors on-disk note changes with external source so existing `id` and timestamp fields are not rewritten by lifecycle rules, and handles case-only renames on Windows and macOS without creating duplicate or spurious conflict notes.

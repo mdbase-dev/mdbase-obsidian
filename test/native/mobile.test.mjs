@@ -576,7 +576,7 @@ test("the engine page uses the SDK Worker factory and explicit selection without
     define: { __MDBASE_ENVIRONMENT__: '"production"' },
     plugins: [{ name: "sdk", setup(builder) {
       builder.onResolve({ filter: /^@mdbase-dev\/sdk$/ }, () => ({ path: "sdk", namespace: "mock" }));
-      builder.onLoad({ filter: /.*/, namespace: "mock" }, () => ({ contents: "export function createMdbase(declaration, options) { globalThis.mobileDeclaration=declaration; globalThis.mobileOptions=options; return globalThis.mobileSdk; }", loader: "js" }));
+      builder.onLoad({ filter: /.*/, namespace: "mock" }, () => ({ contents: "export function createMdbase(declaration, options) { globalThis.mobileDeclaration=declaration; globalThis.mobileOptions=options; return globalThis.mobileSdk; }\nexport function uuidv7() { return '0192f3a4-6000-7abc-8def-0123456789ab'; }", loader: "js" }));
     } }],
   });
   await import(`data:text/javascript;base64,${Buffer.from(page.outputFiles[0].contents).toString("base64")}`);
@@ -624,10 +624,19 @@ test("the engine page uses the SDK Worker factory and explicit selection without
   const draftDoc = "---\ntype: event\ntitle: Guarded Party\n---\n";
   const postLifecycleDoc = "---\ntype: event\ntitle: Guarded Party\nid: 13e1bbc6-0000-4000-8000-000000000001\nends: 2099-12-31T23:00:00Z\n---\n";
   let getCalls = 0;
-  records.create = async ({ path: p, document: d }) => {
+  const createCalls = [], submitCalls = [];
+  records.create = async (input, options) => {
+    createCalls.push({ input, options });
+    const { path: p, document: d } = input;
     const rewritten = d === draftDoc ? postLifecycleDoc : d;
     const rev = digest(rewritten);
     return { recordId: p, confirmed: Promise.resolve({ state: "confirmed", status: "applied", records: [{ id: p, path: p, revision: rev }] }) };
+  };
+  records.submit = async (ops, options) => {
+    submitCalls.push({ ops, options });
+    const op = ops[0];
+    const rev = digest(op.new.doc);
+    return { confirmed: Promise.resolve({ state: "confirmed", status: "applied", records: [{ id: op.id, path: op.new.path, revision: rev }] }) };
   };
   records.get = async id => {
     getCalls++;
@@ -638,11 +647,32 @@ test("the engine page uses the SDK Worker factory and explicit selection without
   assert.equal(plainResult.ok, true);
   assert.equal(plainResult.value.via, "receipt");
   assert.equal(getCalls, 0);
+  assert.deepEqual(createCalls[0].options, { validation: "warn" }, "UI create stays on Source::Api without source: 'external'");
   await receive({ data: { type: "call", id: 8, method: "create", args: ["Guarded Party.md", draftDoc] } });
   const rewrittenResult = messages.find(m => m.type === "result" && m.id === 8);
   assert.equal(rewrittenResult.ok, true);
   assert.equal(rewrittenResult.value.document, postLifecycleDoc, "page.ts must read back post-lifecycle document when revision differs");
   assert.equal(getCalls, 1);
+  // Mirroring existing on-disk notes submits document ops with source: "external" so lifecycle fields stay untouched.
+  const existingTask = "---\nid: orig-task-2023\ndateCreated: 2023-05-01T08:30:00.000Z\ndateModified: 2024-02-14T12:00:00.000Z\ntitle: Buy milk\n---\nBody\n";
+  await receive({ data: { type: "call", id: 82, method: "create", args: ["tasks/existing.md", existingTask, "external"] } });
+  const externalCreate = messages.find(m => m.type === "result" && m.id === 82);
+  assert.equal(externalCreate.ok, true);
+  assert.equal(externalCreate.value.via, "receipt");
+  assert.equal(createCalls.length, 2, "external create must not call records.create (Source::Api)");
+  assert.deepEqual(submitCalls[0], {
+    ops: [{ kind: "document", id: "0192f3a4-6000-7abc-8def-0123456789ab", new: { path: "tasks/existing.md", doc: existingTask } }],
+    options: { validation: "warn", source: "external" },
+  });
+  const editedTask = existingTask.replace("Body", "Edited body");
+  await receive({ data: { type: "call", id: 83, method: "replace", args: ["0192f3a4-6000-7abc-8def-0123456789ab", { path: "tasks/existing.md", doc: existingTask }, { path: "tasks/existing.md", doc: editedTask }, digest(existingTask)] } });
+  const externalReplace = messages.find(m => m.type === "result" && m.id === 83);
+  assert.equal(externalReplace.ok, true);
+  assert.equal(externalReplace.value.via, "receipt");
+  assert.deepEqual(submitCalls[1], {
+    ops: [{ kind: "document", id: "0192f3a4-6000-7abc-8def-0123456789ab", base: { path: "tasks/existing.md", doc: existingTask }, new: { path: "tasks/existing.md", doc: editedTask }, ifRevision: digest(existingTask) }],
+    options: { validation: "warn", source: "external" },
+  });
   // page.ts all(): emits per-page progress and shrinks only an oversized page on query_budget_exceeded.
   const queryCalls = [];
   records.query = async query => {
@@ -812,7 +842,7 @@ test("the engine page on capacitor://localhost uses embedded origin, mobile inst
     define: { __MDBASE_ENVIRONMENT__: '"production"' },
     plugins: [{ name: "sdk", setup(builder) {
       builder.onResolve({ filter: /^@mdbase-dev\/sdk$/ }, () => ({ path: "sdk", namespace: "mock" }));
-      builder.onLoad({ filter: /.*/, namespace: "mock" }, () => ({ contents: "export function createMdbase(declaration, options) { globalThis.iosDeclaration=declaration; globalThis.iosOptions=options; return globalThis.iosSdk; }", loader: "js" }));
+      builder.onLoad({ filter: /.*/, namespace: "mock" }, () => ({ contents: "export function createMdbase(declaration, options) { globalThis.iosDeclaration=declaration; globalThis.iosOptions=options; return globalThis.iosSdk; }\nexport function uuidv7() { return '0192f3a4-6000-7abc-8def-0123456789ab'; }", loader: "js" }));
     } }],
   });
   await import(`data:text/javascript;base64,${Buffer.from(page.outputFiles[0].contents).toString("base64")}`);
