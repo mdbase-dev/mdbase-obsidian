@@ -3092,7 +3092,6 @@ msgstr "Заменено"
 msgid "Request access again"
 msgstr "Запросить доступ снова"
 
-#: src/createTypedNoteModal.ts
 #: src/workspace/types/contractEditor.ts
 msgid "Required"
 msgstr "Обязательно"
