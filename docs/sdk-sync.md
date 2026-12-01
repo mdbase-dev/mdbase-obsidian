@@ -20,6 +20,11 @@ On desktop the SDK manifest declares a native application with a numeric IPv4 lo
 homepage and callback. The iframe gets a memory-only capability URL; unauthorised
 HTML requests are refused. Only its owning window receives the private RPC port.
 
+A manual **Sync now** reconciles the vault against the SDK replica. Before
+reporting an empty pass as up to date, the sync iframe makes an uncached,
+time-limited request to the active Connect service's health endpoint. This
+catches a disconnect before the replica's status changes.
+
 ## Recovery and conflicts
 
 Startup watches before scanning, then reconciles disk, saved baselines and the

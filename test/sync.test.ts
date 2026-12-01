@@ -153,14 +153,14 @@ test("comparisons show only the lines that differ, with one line around them", (
 
 test("Sync now says what the press did", () => {
   const e = (kind: ActivityKind) => ({ at: 1, kind, path: "a.md" });
-  assert.equal(syncNowSummary([], 0, 0, true).text, "Already up to date");
-  const r = syncNowSummary([e("uploaded"), e("uploaded"), e("downloaded")], 0, 0, true);
+  assert.equal(syncNowSummary([], 0, 0, true, true).text, "Already up to date");
+  const r = syncNowSummary([e("uploaded"), e("uploaded"), e("downloaded")], 0, 0, true, true);
   assert.equal(r.text, "2 files sent, 1 file received");
   assert.equal(r.tone, "ok");
-  const f = syncNowSummary([], 1, 0, true);
+  const f = syncNowSummary([], 1, 0, true, true);
   assert.equal(f.text, "1 file couldn't sync");
   assert.equal(f.tone, "attention");
-  assert.equal(syncNowSummary([], 0, 0, false).tone, "attention");
+  assert.equal(syncNowSummary([], 0, 0, false, false).tone, "attention");
 });
 
 test("offline outranks upload progress in the sync status (QA-3)", () => {

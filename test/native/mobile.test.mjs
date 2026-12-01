@@ -566,7 +566,7 @@ test("the engine page uses the SDK Worker factory and explicit selection without
     watches.push(watch);
     return Object.assign(() => { watch.stopped++; }, { ready: new Promise(resolve => { finish = resolve; }) });
   } };
-  globalThis.mobileSdk = { setForeground() {}, subscribe() {}, getSnapshot: () => ({ phase: { kind: "ready", connection: { records } } }), select: async id => calls.push(["select", id]), start: async () => calls.push(["start"]), close: async () => calls.push(["close"]) };
+  globalThis.mobileSdk = { setForeground() {}, subscribe() {}, getSnapshot: () => ({ links: { account: "https://connect.example/account" }, phase: { kind: "ready", connection: { records } } }), select: async id => calls.push(["select", id]), start: async () => calls.push(["start"]), close: async () => calls.push(["close"]) };
   t.after(() => {
     Object.assign(globalThis, { location: previous.location, parent: previous.parent, Worker: previous.Worker, isSecureContext: previous.secure });
     for (const key of ["mdbaseHost", "document", "addEventListener"]) delete window[key];
@@ -592,6 +592,22 @@ test("the engine page uses the SDK Worker factory and explicit selection without
   listeners.get("message")({ source: parent, data: { type: "connect" }, ports: [port] });
   await receive({ data: { type: "call", id: 1, method: "start", args: [] } });
   assert.deepEqual(calls, [["select", "selected"], ["start"]]);
+  // The local replica stays ready across both presses; only the iframe's network changes.
+  let online = false;
+  window.fetch = async (url, options) => {
+    assert.equal(url.href, "https://connect.example/health");
+    assert.equal(options.cache, "no-store");
+    assert.equal(options.credentials, "omit");
+    assert.ok(options.signal instanceof AbortSignal);
+    if (!online) throw new TypeError("Failed to fetch");
+    return Response.json({ service: "mdbase-connect", ok: true });
+  };
+  t.after(() => { delete window.fetch; });
+  await receive({ data: { type: "call", id: 80, method: "checkReachability" } });
+  assert.equal(messages.at(-1).ok, false);
+  online = true;
+  await receive({ data: { type: "call", id: 81, method: "checkReachability" } });
+  assert.deepEqual(messages.at(-1), { type: "result", id: 81, ok: true, value: true });
   const first = receive({ data: { type: "call", id: 2, method: "watch", args: ["retained-cursor"] } });
   assert.equal(messages.some(message => message.type === "result" && message.id === 2), false);
   watches[0].finish(); await first;

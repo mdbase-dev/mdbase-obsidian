@@ -163,7 +163,12 @@ export class SyncPane {
           ["sign-out", t`Sign out`, false, () => this.run(() => native.signOut())],
         ]);
       } else if (phase === "ready") {
-        this.renderSyncNow(root, () => native.enqueue(() => native.reconcileAll(false, undefined, true)));
+        this.renderSyncNow(root, () => native.enqueue(async () => {
+          const complete = await native.reconcileAll(false, undefined, true);
+          const sync = this.s.direct?.phase.sync;
+          if (!complete || syncOffline(sync) || sync?.pending) return false;
+          return native.call("checkReachability").catch(() => false);
+        }));
         this.renderDirectFailures(root, s.direct.failures ?? []);
         this.renderDirectConflicts(root, s.direct.conflicts ?? []);
         // The heading already says whether it's synced; the rest is there when wanted.
@@ -308,12 +313,12 @@ export class SyncPane {
       this.syncingNow = true;
       this.syncNowResult = null;
       this.ctx.render();
-      void sync().finally(() => {
+      void sync().then(reachable => {
         const direct = this.s.direct;
         const done = (direct?.activity ?? []).filter((e) => e.at >= started);
         const failed = direct?.failures?.length ?? 0;
         this.syncingNow = false;
-        this.syncNowResult = syncNowSummary(done, failed, failedBefore, direct?.phase.kind === "ready" && direct.statusKind !== "problem", direct?.phase.sync);
+        this.syncNowResult = syncNowSummary(done, failed, failedBefore, direct?.phase.kind === "ready" && direct.statusKind !== "problem", reachable === true, direct?.phase.sync);
         this.ctx.render();
       });
     };
@@ -843,7 +848,7 @@ export function collectionLimits(inclusion: CollectionInclusion | null): string 
 }
 
 /** What a Sync now press did, in one line. */
-export function syncNowSummary(done: ActivityEntry[], failed: number, failedBefore: number, healthy: boolean, sync?: ReadySync): { at: number; text: string; tone: "ok" | "attention" } {
+export function syncNowSummary(done: ActivityEntry[], failed: number, failedBefore: number, healthy: boolean, reachable: boolean, sync?: ReadySync): { at: number; text: string; tone: "ok" | "attention" } {
   const at = Date.now();
   if (!healthy) return { at, text: t`Sync stopped. See above`, tone: "attention" };
   const n = (kinds: ActivityKind[]) => done.filter((e) => kinds.includes(e.kind)).length;
@@ -862,6 +867,7 @@ export function syncNowSummary(done: ActivityEntry[], failed: number, failedBefo
   const problems = failed ? plural(failed, { one: "# file couldn't sync", other: "# files couldn't sync" }) : "";
   if (!parts.length && !problems) {
     if (syncOffline(sync) || sync?.pending) return { at, text: readyText(sync), tone: "attention" };
+    if (!reachable) return { at, text: t`Offline`, tone: "attention" };
     return { at, text: t`Already up to date`, tone: "ok" };
   }
   const text = [...parts, problems].filter(Boolean).join(", ");

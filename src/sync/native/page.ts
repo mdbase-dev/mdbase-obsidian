@@ -217,6 +217,17 @@ export const methods = {
   // The secret is used for this one call. A wrong one resolves, still locked,
   // with the problem on the phase; nothing here keeps or logs it.
   unlock: async (id: string, secret: { password: string } | { recoveryKey: string }) => { await mdbase.unlock(id, secret); return phaseSummary(); },
+  // Replica reads can finish offline. Check Connect from the same network context as the SDK.
+  checkReachability: async () => {
+    const { links, phase } = mdbase.getSnapshot();
+    if (!links || phase.kind !== "ready") return false;
+    const response = await window.fetch(new URL("/health", links.account), {
+      cache: "no-store", credentials: "omit", redirect: "error", signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) return false;
+    const health: unknown = await response.json();
+    return isObject(health) && health.ok === true && health.service === "mdbase-connect";
+  },
   // Every record with its exact source.
   all: () => readAllRecords(),
   get: async (id: string) => plain(await records().get(id, { include: { document: true } })),
