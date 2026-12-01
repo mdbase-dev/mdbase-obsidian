@@ -983,34 +983,36 @@ test("creation modal applies v0.3 lifecycle.on_create and coerces datetime-local
   f.dom.window.close();
 });
 
-test("a required field can be supplied by a matching local creation rule", async t => {
-  const { dom } = fixture();
-  t.after(() => dom.window.close());
-  const config = { spec_version: "0.3.0", settings: { types_folder: "_types", explicit_type_keys: ["type"], exclude: [] } };
-  const type: import("../src/mdbaseCore").MdbaseTypeDef = {
-    name: "article", filePath: "_types/article.md", display_name_key: "title", specProfile: "v0.3",
-    fields: { title: { type: "string", required: true }, section: { type: "string", required: true } },
-    schema: { type: "object", required: ["title", "section"] },
-    lifecycle: { on_create: { if: "record.title == 'Outline'", set: { section: { literal: "draft" } } } },
-  };
-  const writes: Record<string, unknown>[] = [];
-  const app = { vault: { getAbstractFileByPath: () => null, getMarkdownFiles: () => [] } } as never;
-  const modal = new CreateTypedNoteModal(app, type, config, new Map([[type.name, type]]),
-    async (_path, data) => { writes.push(data); }, { path: "Article.md" });
-  modal.open();
-  const root = modal.contentEl;
-  const title = root.querySelector<HTMLInputElement>("#mdbase-note-title")!;
-  title.value = "Manual";
-  button(root, "Create note").click();
-  await settle();
-  assert.equal(writes.length, 0);
-  const sectionRow = root.querySelector("#mdbase-note-section")!.closest(".mdbase-form-row")!;
-  assert.equal(sectionRow.querySelector(".mdbase-inline-error")?.textContent, "Required");
-  title.value = "Outline";
-  button(root, "Create note").click();
-  await settle();
-  assert.deepEqual(writes, [{ type: "article", title: "Outline", section: "draft" }]);
-});
+for (const deferred of [false, true]) {
+  test(`a required field can be supplied by a matching ${deferred ? "hosted" : "local"} creation rule`, async t => {
+    const { dom } = fixture();
+    t.after(() => dom.window.close());
+    const config = { spec_version: "0.3.0", settings: { types_folder: "_types", explicit_type_keys: ["type"], exclude: [] } };
+    const type: import("../src/mdbaseCore").MdbaseTypeDef = {
+      name: "article", filePath: "_types/article.md", display_name_key: "title", specProfile: "v0.3",
+      fields: { title: { type: "string", required: true }, section: { type: "string", required: true } },
+      schema: { type: "object", required: ["title", "section"] },
+      lifecycle: { on_create: { if: "record.title == 'Outline'", set: { section: { literal: "draft" } } } },
+    };
+    const writes: Record<string, unknown>[] = [];
+    const app = { vault: { getAbstractFileByPath: () => null, getMarkdownFiles: () => [] } } as never;
+    const modal = new CreateTypedNoteModal(app, type, config, new Map([[type.name, type]]),
+      async (_path, data) => { writes.push(data); }, { path: "Article.md", deferCreateLifecycle: deferred });
+    modal.open();
+    const root = modal.contentEl;
+    const title = root.querySelector<HTMLInputElement>("#mdbase-note-title")!;
+    title.value = "Manual";
+    button(root, "Create note").click();
+    await settle();
+    assert.equal(writes.length, 0);
+    const sectionRow = root.querySelector("#mdbase-note-section")!.closest(".mdbase-form-row")!;
+    assert.equal(sectionRow.querySelector(".mdbase-inline-error")?.textContent, "Required");
+    title.value = "Outline";
+    button(root, "Create note").click();
+    await settle();
+    assert.deepEqual(writes, [{ type: "article", title: "Outline", ...(deferred ? {} : { section: "draft" }) }]);
+  });
+}
 
 test("createLinkedNote evaluates derived lifecycle.on_create fields without opening the form", async () => {
   const f = fixture();

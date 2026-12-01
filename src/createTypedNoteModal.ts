@@ -34,6 +34,14 @@ function pathSuggestionFrontmatter(
   return preview;
 }
 
+/** Preview collection-owned rules on a copy so validation sees their values but the create request does not. */
+function validationFrontmatter(type: MdbaseTypeDef, frontmatter: Record<string, unknown>, deferred?: boolean) {
+  if (!deferred) return frontmatter;
+  const preview = structuredClone(frontmatter);
+  applyCreateLifecycle(type, preview);
+  return preview;
+}
+
 /** What a new note of a type breaks in that type's rules, and in the type it extends. */
 function newNoteIssues(
   path: string,
@@ -102,7 +110,7 @@ export async function createLinkedNote(
     return { path: file.path, name: typeof title === "string" && title.trim() ? title.trim() : file.basename, types: [type.name] };
   };
   if (!getPromptFields(type, frontmatter).length && !isExcluded(path, config) && !host.app.vault.getAbstractFileByPath(path)
-    && !newNoteIssues(path, frontmatter, type, types, deferCreateLifecycle).some(issue => issue.severity === "error")) {
+    && !newNoteIssues(path, validationFrontmatter(type, frontmatter, deferCreateLifecycle), type, types, deferCreateLifecycle).some(issue => issue.severity === "error")) {
     return made(await host.createTypedNote(path, frontmatter), frontmatter);
   }
   return new Promise(resolve => {
@@ -214,7 +222,7 @@ export class CreateTypedNoteModal extends Modal {
   }
 
   /** Reads the form into the note. Empty required fields are reported only when `report` is set. */
-  private readInputs(report = true): boolean {
+  private readInputs(report = true): Record<string, unknown> | null {
     this.frontmatter = structuredClone(this.defaults);
     let valid = true;
     for (const [name, { input, definition, error }] of this.inputs) {
@@ -235,15 +243,16 @@ export class CreateTypedNoteModal extends Modal {
     if (!this.options.deferCreateLifecycle) {
       applyCreateLifecycle(this.type, this.frontmatter, this.lifecycle);
     }
+    const checked = validationFrontmatter(this.type, this.frontmatter, report && this.options.deferCreateLifecycle);
     if (report) {
       for (const [name, { definition, error, input }] of this.inputs) {
-        if (definition.required && !input.value.trim() && this.frontmatter[name] == null) {
+        if (definition.required && !input.value.trim() && checked[name] == null) {
           valid = false;
           error.textContent = t({ message: "Required", context: "field indicator" });
         }
       }
     }
-    return valid;
+    return valid ? checked : null;
   }
 
   private async suggestPath(): Promise<void> {
@@ -268,12 +277,14 @@ export class CreateTypedNoteModal extends Modal {
   }
 
   private async save(): Promise<void> {
-    if (this.creating || !this.readInputs()) return;
+    if (this.creating) return;
+    const checked = this.readInputs();
+    if (!checked) return;
     try {
       const path = safeNotePath(this.pathInput.value);
       if (isExcluded(path, this.config)) throw new Error(t`Choose a location included in this collection, not a definition or excluded folder.`);
       if (this.app.vault.getAbstractFileByPath(path)) throw new Error(t`A file already exists at this location. Choose another path.`);
-      const issues = newNoteIssues(path, this.frontmatter, this.type, this.types, this.options.deferCreateLifecycle);
+      const issues = newNoteIssues(path, checked, this.type, this.types, this.options.deferCreateLifecycle);
       if (issues.some(issue => issue.severity === "error")) {
         for (const issue of issues) {
           const target = issue.field ? this.inputs.get(issue.field) : undefined;
