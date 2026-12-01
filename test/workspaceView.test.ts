@@ -1921,7 +1921,8 @@ test("Sync now reports edits waiting offline until a later press confirms the qu
   t.after(() => f.dom.window.close());
   Object.assign((f.sync.controller as unknown as { native: object }).native, {
     enqueue: async (work: () => Promise<void>) => work(),
-    reconcileAll: async () => {},
+    reconcileAll: async () => true,
+    call: async () => true,
   });
   for (const [connection, health, pending, expected, tone] of [
     ["reconnecting", "unreachable", 1, /Offline.*1 change waiting to send/, "attention"],
@@ -1939,6 +1940,29 @@ test("Sync now reports edits waiting offline until a later press confirms the qu
     assert.match(result.textContent ?? "", expected);
     assert.equal(result.getAttribute("data-tone"), tone);
   }
+});
+
+test("Sync now checks reachability when an empty replica still reports online after a disconnect", async t => {
+  const f = directFixture({ kind: "ready", sync: { state: "saved", connection: "online", health: null, pending: 0 } }, "Synced");
+  t.after(() => f.dom.window.close());
+  let reachable = false;
+  const probes: string[] = [];
+  Object.assign((f.sync.controller as unknown as { native: object }).native, {
+    enqueue: async (work: () => Promise<unknown>) => work(),
+    reconcileAll: async () => true,
+    call: async (method: string) => {
+      probes.push(method);
+      if (!reachable) throw new TypeError("Failed to fetch");
+      return true;
+    },
+  });
+  for (const expected of [/Offline/, /Already up to date/]) {
+    button(f.root, "Sync now").click();
+    await tick();
+    assert.match(f.root.querySelector(".mdbase-sync-now-result")?.textContent ?? "", expected);
+    reachable = true;
+  }
+  assert.deepEqual(probes, ["checkReachability", "checkReachability"]);
 });
 
 test("sync now uses structured stop status rather than status wording", async () => {

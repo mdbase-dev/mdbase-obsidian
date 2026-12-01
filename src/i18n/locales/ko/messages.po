@@ -2786,6 +2786,7 @@ msgid "of {itemType}"
 msgstr "{itemType} 항목"
 
 #: src/sync/words.ts
+#: src/workspace/syncPane.ts
 msgid "Offline"
 msgstr "오프라인"
 

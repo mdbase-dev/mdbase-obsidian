@@ -50,7 +50,7 @@ export type LocalFile = NonNullable<Awaited<ReturnType<NativeSync["local"]>>>;
 /** How long starting may take before Sync offers Restart sync. */
 export const START_STALL_MS = 30_000;
 /** Read-only RPCs whose timeout cannot leave an unknown write outcome behind. */
-const READ_ONLY_METHODS = new Set<NativeMethod>(["all", "get", "at", "inclusion", "resourcesAll", "filesAll", "fileGet", "downloadOpen", "downloadNext", "downloadClose", "rejectedWrites", "debug", "status"]);
+const READ_ONLY_METHODS = new Set<NativeMethod>(["checkReachability", "all", "get", "at", "inclusion", "resourcesAll", "filesAll", "fileGet", "downloadOpen", "downloadNext", "downloadClose", "rejectedWrites", "debug", "status"]);
 
 export default class NativeSync extends Component {
   constructor(readonly app: App, readonly manifest: PluginManifest, readonly changed: (text: string, phase: NativePhase, view?: NativeView) => void, readonly previousCollection?: string) {
