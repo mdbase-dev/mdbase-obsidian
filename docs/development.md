@@ -41,16 +41,16 @@ runs don't leave plugin state behind. Never enroll it in Connect.
 
 ## Sync dependencies
 
-Sync uses `@mdbase-dev/sdk` (its `thin-client` entry, loaded on demand) from the
-tarball in `vendor/`. When the mdbase desktop app owns a vault, the plugin uses
+Sync uses `@mdbase-dev/sdk` (its `thin-client` entry, loaded on demand) at an exact npm
+version. The lockfile pins the registry archive by SHA-512. When the mdbase desktop app owns a vault, the plugin uses
 the `mdbase` command-line tool that ships with the app (`mdbase --json …`) for
 setup and status. mdbase interop is pinned to `0.1.0-rc.2`.
 
-SDK updates normally arrive as automated `automation/sdk-repin` pull requests.
-To update by hand:
-1. Replace the tarball.
-2. Update `package.json` and `package-lock.json`.
-3. Rerun the tests and `npm run check:mobile`.
+For SDK repins, verify the published archive and its Connect publisher provenance
+and retain the corresponding `vendor/sdk-production-<version>.json` receipt.
+Update the exact dependency and lockfile, and confirm the resolved URL and
+integrity match the receipt’s `publication.tarball` and `sri`. Run `npm ci`,
+`npm test` and `npm run check:mobile` against that lockfile.
 
 ## Lint checks
 
