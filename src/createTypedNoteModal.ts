@@ -222,7 +222,6 @@ export class CreateTypedNoteModal extends Modal {
       try {
         if (!input.value.trim()) {
           delete this.frontmatter[name];
-          if (definition.required && report) throw new Error(t({ message: "Required", context: "field indicator" }));
           continue;
         }
         const values = definition.type === "boolean" ? [true, false] : definition.values ?? [];
@@ -240,7 +239,7 @@ export class CreateTypedNoteModal extends Modal {
       for (const [name, { definition, error, input }] of this.inputs) {
         if (definition.required && !input.value.trim() && this.frontmatter[name] == null) {
           valid = false;
-          error.textContent = t`Required`;
+          error.textContent = t({ message: "Required", context: "field indicator" });
         }
       }
     }
