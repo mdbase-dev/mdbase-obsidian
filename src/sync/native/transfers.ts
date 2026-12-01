@@ -1,5 +1,6 @@
 // Moving bytes between the vault and the collection: write a file here, fetch
 // one, send one (resumable for attachments), delete one, move one.
+import { isRecoveryFile } from "../recoveryFile";
 import { TFile } from "obsidian";
 import { errorInfo } from "./protocol";
 import { encode, decode, hash, validUtf8 } from "./encoding";
@@ -45,7 +46,7 @@ export async function put(sync: NativeSync, p: string, bytes: Uint8Array, ...exp
   if (initial?.unsupportedEncoding) throw Object.assign(new Error("Invalid UTF-8 disk bytes retained"), { code: "unsupported_encoding" });
   const applyEditors = async () => {
     await sync.assertMirror();
-    const editors = p.endsWith(".md") ? sync.editorViews(p) : [];
+    const editors = p.endsWith(".md") || isRecoveryFile(p) ? sync.editorViews(p) : [];
     if (!editors.length) return undefined;
     const text = decode(bytes);
     if (!validUtf8(bytes)) throw Object.assign(new Error("Invalid UTF-8 cannot enter editor"), { code: "unsupported_encoding" });
@@ -219,7 +220,9 @@ export async function pullFile(sync: NativeSync, p: string, r: Remote, expectedH
       if (current?.hash !== latest?.hash) throw new Error("Local file changed during download; retained");
       await sync.ensureFolder(sync.vaultPath(p));
       await sync.assertMirror(); sync.assertDiskPath(p);
-      await sync.host.publish(staged, sync.host.join(sync.root, p), current?.hash, r.digest!, () => sync.checkOwnership(), () => sync.publicationGuard(p, current?.hash));
+      if (isRecoveryFile(p) && sync.editorViews(p).length) {
+        await sync.put(p, await sync.host.readBytes(staged), current?.hash);
+      } else await sync.host.publish(staged, sync.host.join(sync.root, p), current?.hash, r.digest!, () => sync.checkOwnership(), () => sync.publicationGuard(p, current?.hash));
       sync.remember(p, r, r.digest!);
     },
   });

@@ -1,3 +1,4 @@
+import { RECOVERY_EXTENSION } from "./src/sync/recoveryFile";
 import { plural, t } from "@lingui/core/macro";
 import { activateLanguage } from "./src/i18n/runtime";
 import { ContractCatalogModal, recoverPackInstall } from "./src/contractCatalog";
@@ -214,6 +215,7 @@ export default class MdbasePlugin extends Plugin {
   async onload(): Promise<void> {
     // Obsidian restarts when its display language changes, so pick it once, before any UI.
     activateLanguage(getLanguage());
+    this.registerExtensions([RECOVERY_EXTENSION], "markdown");
     await this.loadSettings();
     addIcon(MDBASE_ICON_ID, MDBASE_ICON_SVG);
 

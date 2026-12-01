@@ -921,6 +921,7 @@ msgstr "Booléen"
 msgid "Both versions are kept. Review the current file and its conflict copy before choosing to keep both."
 msgstr "Les deux versions sont conservées. Vérifiez le fichier actuel et sa copie en conflit avant de choisir de conserver les deux."
 
+#: src/sync/native/conflicts.ts
 #: src/workspace/syncPane.ts
 msgid "Both versions kept"
 msgstr "Deux versions conservées"
@@ -2841,6 +2842,7 @@ msgstr "Ouvrir {path} à {field}"
 msgid "Open approval page"
 msgstr "Ouvrir la page d’approbation"
 
+#: src/sync/native/conflicts.ts
 #: src/workspace/syncPane.ts
 msgid "Open conflict copy"
 msgstr "Ouvrir la copie en conflit"

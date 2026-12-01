@@ -24,8 +24,13 @@ HTML requests are refused. Only its owning window receives the private RPC port.
 
 Startup watches before scanning, then reconciles disk, saved baselines and the
 current replica. An offline change is never replaced just because remote changed.
-Both versions survive as ordinary `name (conflict YYYY-MM-DD HHMM device).md`
-files. Preservation intent precedes local IO and remote publication, and recovery
+In a collection with type definitions, the remote version keeps the original
+path. The local record's exact bytes sync as an attachment under
+`mdbase recovery/<original folder>/name (conflict YYYY-MM-DD HHMM device).md.mdbase-conflict`.
+Obsidian opens the attachment in its Markdown view. The notice names the original
+and opens the copy, and Sync links to both versions while they await review.
+If the device or collection excludes recovery attachments, the original local
+edit waits for resolution. Collections without types keep ordinary sibling notes. Preservation intent precedes local IO and remote publication, and recovery
 reuses a confirmed copy rather than generating another one. The whole `.mdbase/`,
 Obsidian configuration directory, `.trash/` and `.git/` are excluded.
 

@@ -2,17 +2,19 @@ import { t } from "@lingui/core/macro";
 // Conflicts and rejected writes: the local side is always kept as a separate
 // copy before the remote side wins the original path, and a rejected write is
 // acknowledged only once its exact bytes are proven preserved.
-import { Notice } from "obsidian";
+import { Notice, TFile } from "obsidian";
+import { isRecoveryFile, RECOVERY_EXTENSION, RECOVERY_FOLDER } from "../recoveryFile";
 import { conflictPath, reconcileDecision } from "./reconcile";
 import { chooseRejectedWrite } from "./choosers";
 import type NativeSync from "./plugin";
 import type { LocalFile, Remote } from "./plugin";
 
 export async function preserveConflict(sync: NativeSync, p: string, l: LocalFile, mutationId?: string) {
-  const kind = sync.kindOf(p) === "record" ? "record" : "file";
   const key = JSON.stringify([p, l.hash]);
   const remotes = await sync.remoteAll();
   const prior = sync.data.conflictCopies?.[key];
+  const sourceKind = sync.kindOf(p) === "record" ? "record" : "file";
+  let kind = prior?.kind ?? sourceKind;
   let copy = prior?.copy;
   let remote = copy ? remotes.get(copy) : undefined;
   const local = copy ? await sync.local(copy) : undefined;
@@ -21,17 +23,33 @@ export async function preserveConflict(sync: NativeSync, p: string, l: LocalFile
   if (!copy || (local && local.hash !== l.hash) || (remote && (remote.kind !== kind || remote.hash !== l.hash))) {
     // Local/remote existence checks cannot reserve a name on another device,
     // so tag new names with this vault's id: two devices never pick the same one.
+    // A path-only rule or the preserved frontmatter can assign a type, even
+    // when the winning remote record is gone. Use the collection's definitions
+    // from this snapshot instead of inferring a type from the winning text.
+    const recoverRecord = sourceKind === "record" && [...remotes.values()].some(
+      item => item.kind === "resource" && item.path.startsWith(`${sync.layout.typesFolder}/`),
+    );
+    kind = recoverRecord ? "file" : sourceKind;
     const device = sync.data.vaultId.slice(0, 6), stamp = new Date();
     let n = 0; // "<device>", then "<device> 2", "<device> 3", ...
-    do copy = conflictPath(p, stamp, ` ${device}${n++ ? ` ${n}` : ""}`);
-    while (await sync.local(copy) || remotes.has(copy));
+    do {
+      copy = conflictPath(p, stamp, ` ${device}${n++ ? ` ${n}` : ""}`);
+      if (recoverRecord) copy = `${RECOVERY_FOLDER}/${copy}.${RECOVERY_EXTENSION}`;
+    } while (await sync.local(copy) || remotes.has(copy));
     remote = undefined;
+  }
+  if (isRecoveryFile(copy)) {
+    const copyKind = sync.kindOf(copy);
+    const excluded = copyKind === "excluded" || sync.leftOut(copy, "file", l.bytes.length);
+    if (excluded || copyKind !== "file") throw Object.assign(new Error("Recovery attachment cannot sync at this path"), {
+      code: "invalid_request", reason: excluded ? "excluded" : "not_a_file_path",
+    });
   }
   (sync.data.conflictCopies ??= {})[key] = { path: p, hash: l.hash, copy, kind };
   if (mutationId)
     (sync.data.handledRejections ??= {})[mutationId] = { path: p, hash: l.hash, kind, copy };
   await sync.persist(); // before local IO and remote publication, not only CAS rejections
-  await sync.put(copy, l.bytes);
+  await sync.put(copy, l.bytes, local?.hash === l.hash ? l.hash : undefined);
   if (remote && remote.confirmed !== true)
     throw Object.assign(new Error("Conflict copy awaiting confirmation; local state retained"), { code: "outcome_unknown" });
   // A crash after confirmation but before replacing the original must not
@@ -40,6 +58,15 @@ export async function preserveConflict(sync: NativeSync, p: string, l: LocalFile
   else sync.remember(copy, remote, l.hash);
   if (mutationId) {
     sync.data.handledRejections![mutationId].handled = true; await sync.persist();
+  }
+  if (isRecoveryFile(copy)) {
+    const notice = new Notice(t`Both versions kept`, 15000);
+    notice.messageEl.createDiv({ text: p });
+    const target = copy;
+    notice.messageEl.createEl("button", { text: t`Open conflict copy` }).onclick = () => {
+      const file = sync.app.vault.getAbstractFileByPath(target);
+      if (file instanceof TFile) void sync.app.workspace.getLeaf(true).openFile(file);
+    };
   }
   return copy;
 }
@@ -120,11 +147,16 @@ export async function acknowledgeHandled(sync: NativeSync, explicit = false, rem
 export async function conflict(sync: NativeSync, p: string, l: LocalFile | undefined, r?: Remote, rejected?: { mutationId: string; local: LocalFile }) {
   // Preserve local first (including a unique suffix if the minute is reused).
   // If publication fails the local conflict copy survives and retries at startup.
-  if (rejected) await sync.preserveConflict(p, rejected.local, rejected.mutationId);
-  if (l && l.hash !== rejected?.local.hash) await sync.preserveConflict(p, l);
+  const copies: string[] = [];
+  if (rejected) copies.push(await sync.preserveConflict(p, rejected.local, rejected.mutationId));
+  if (l && l.hash !== rejected?.local.hash) copies.push(await sync.preserveConflict(p, l));
   if (r) await sync.pull(p, r, l?.hash); else await sync.removeLocal(p, l?.hash);
-  for (const [key, copy] of Object.entries(sync.data.conflictCopies ?? {})) if (copy.path === p) delete sync.data.conflictCopies![key];
+  for (const [key, copy] of Object.entries(sync.data.conflictCopies ?? {})) {
+    if (copy.path !== p) continue;
+    if (!r || !isRecoveryFile(copy.copy)) delete sync.data.conflictCopies![key];
+    else if (copies.includes(copy.copy)) copy.awaitingReview = true;
+  }
   await sync.persist();
   sync.log("conflict: local preserved as a new conflict item; remote wins original path");
-  new Notice(t`mdbase: conflict preserved in a separate file; remote version kept at original path.`);
+  if (!copies.some(isRecoveryFile)) new Notice(t`mdbase: conflict preserved in a separate file; remote version kept at original path.`);
 }

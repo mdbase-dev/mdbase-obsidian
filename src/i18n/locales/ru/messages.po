@@ -921,6 +921,7 @@ msgstr "Логическое значение"
 msgid "Both versions are kept. Review the current file and its conflict copy before choosing to keep both."
 msgstr "Сохранены обе версии. Прежде чем выбрать сохранение обеих, проверьте текущий файл и его конфликтную копию."
 
+#: src/sync/native/conflicts.ts
 #: src/workspace/syncPane.ts
 msgid "Both versions kept"
 msgstr "Обе версии сохранены"
@@ -2841,6 +2842,7 @@ msgstr "Открыть {path} на поле {field}"
 msgid "Open approval page"
 msgstr "Открыть страницу подтверждения"
 
+#: src/sync/native/conflicts.ts
 #: src/workspace/syncPane.ts
 msgid "Open conflict copy"
 msgstr "Открыть конфликтную копию"

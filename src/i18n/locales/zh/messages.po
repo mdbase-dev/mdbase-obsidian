@@ -921,6 +921,7 @@ msgstr "布尔值"
 msgid "Both versions are kept. Review the current file and its conflict copy before choosing to keep both."
 msgstr "两个版本均已保留。选择同时保留前，请检查当前文件及其冲突副本。"
 
+#: src/sync/native/conflicts.ts
 #: src/workspace/syncPane.ts
 msgid "Both versions kept"
 msgstr "已保留两个版本"
@@ -2841,6 +2842,7 @@ msgstr "打开 {path} 中的 {field}"
 msgid "Open approval page"
 msgstr "打开批准页面"
 
+#: src/sync/native/conflicts.ts
 #: src/workspace/syncPane.ts
 msgid "Open conflict copy"
 msgstr "打开冲突副本"

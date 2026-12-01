@@ -921,6 +921,7 @@ msgstr "真偽値"
 msgid "Both versions are kept. Review the current file and its conflict copy before choosing to keep both."
 msgstr "両方のバージョンが保持されています。両方を保持する前に、現在のファイルと競合コピーを確認してください。"
 
+#: src/sync/native/conflicts.ts
 #: src/workspace/syncPane.ts
 msgid "Both versions kept"
 msgstr "両方のバージョンを保持"
@@ -2841,6 +2842,7 @@ msgstr "{path}の{field}を開く"
 msgid "Open approval page"
 msgstr "承認ページを開く"
 
+#: src/sync/native/conflicts.ts
 #: src/workspace/syncPane.ts
 msgid "Open conflict copy"
 msgstr "競合コピーを開く"

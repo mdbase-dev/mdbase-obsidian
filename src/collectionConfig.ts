@@ -1,6 +1,7 @@
 import { t } from "@lingui/core/macro";
 // The collection's mdbase.yaml: loading, first-run setup, type file templates,
 // and which vault paths belong to the collection.
+import { isRecoveryFile } from "./sync/recoveryFile";
 import legacyConfig from "./legacyConfig.json" with { type: "json" };
 import { normalizePath, parseYaml, stringifyYaml, TFile, Vault } from "obsidian";
 import picomatch from "picomatch";
@@ -183,6 +184,7 @@ export async function createTypeDefinition(
 }
 
 export function isExcluded(path: string, config: MdbaseConfig): boolean {
+  if (isRecoveryFile(path)) return true;
   const normalizedPath = normalizePath(path);
   const typesFolder = normalizePath(config.settings.types_folder);
   if (normalizedPath.startsWith(`${typesFolder}/`) || normalizedPath === typesFolder) return true;

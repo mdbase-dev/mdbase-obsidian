@@ -921,6 +921,7 @@ msgstr "불리언"
 msgid "Both versions are kept. Review the current file and its conflict copy before choosing to keep both."
 msgstr "두 버전이 모두 보관됩니다. 둘 다 보관하기로 선택하기 전에 현재 파일과 충돌 사본을 검토하세요."
 
+#: src/sync/native/conflicts.ts
 #: src/workspace/syncPane.ts
 msgid "Both versions kept"
 msgstr "두 버전 모두 보관됨"
@@ -2841,6 +2842,7 @@ msgstr "{path}의 {field} 열기"
 msgid "Open approval page"
 msgstr "승인 페이지 열기"
 
+#: src/sync/native/conflicts.ts
 #: src/workspace/syncPane.ts
 msgid "Open conflict copy"
 msgstr "충돌 사본 열기"

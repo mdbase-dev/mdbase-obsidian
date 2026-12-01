@@ -1,3 +1,4 @@
+import { isRecoveryFile } from "../recoveryFile";
 import { t } from "@lingui/core/macro";
 // Native SDK host ported from the verified Obsidian SDK spike. The iframe owns the replica; all
 // vault IO and durable three-way sync state live here. No page/ runtime files.
@@ -706,10 +707,10 @@ export default class NativeSync extends Component {
     const f = this.app.vault.getAbstractFileByPath(this.vaultPath(p));
     try {
       const diskBytes = await this.host.readBytes(this.host.join(this.root, this.vaultPath(p)));
-      const unsupportedEncoding = this.kindOf(p) !== "file" && !validUtf8(diskBytes);
+      const unsupportedEncoding = (this.kindOf(p) !== "file" || isRecoveryFile(p)) && !validUtf8(diskBytes);
       // Never let an editor's replacement-character decode masquerade as the
       // original invalid disk bytes. Snapshot buffers AFTER asynchronous IO.
-      const buffers = !unsupportedEncoding && p.endsWith(".md") ? this.editorViews(p).map(v => v.getViewData()) : [];
+      const buffers = !unsupportedEncoding && (p.endsWith(".md") || isRecoveryFile(p)) ? this.editorViews(p).map(v => v.getViewData()) : [];
       if (new Set(buffers).size > 1) throw new Error("Open editor buffers disagree; local state retained");
       const bytes = buffers.length ? encode(buffers[0]) : diskBytes;
       if (!bytes) return undefined;

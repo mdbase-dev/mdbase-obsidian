@@ -127,6 +127,26 @@ class MockVault {
   }
 }
 
+for (const kind of ["task", "reader-annotation", "manuscript"]) {
+  test(`the ${kind} recovery attachment is readable without entering record or uniqueness validation`, async () => {
+    const vault = new MockVault();
+    const config = createV03Config();
+    const types = new Map<string, MdbaseTypeDef>([[kind, {
+      name: kind, fields: { id: { type: "string", unique: true }, title: { type: "string", required: true } },
+      filePath: `_types/${kind}.md`, match: { path_glob: "**/*" },
+    }]]);
+    const source = await vault.writeNote("records/R13 seed.md", { type: kind, id: "shared-id", title: "R13 seed" });
+    const copy = await vault.writeNote("mdbase recovery/records/R13 seed (conflict 2026-12-01 1042 0a19cc).md.mdbase-conflict", { type: kind, id: "shared-id" });
+    const appVault = vault as never;
+    assert.deepEqual((await readCollectionRecords(appVault, config)).map(r => r.path), [source.path]);
+    assert.deepEqual(await validateFile(appVault, copy, config, types), [], "manual validation skips even invalid frontmatter fields");
+    const checked: string[] = [];
+    const issues = await validateCollection(appVault, config, types, { onFile: file => checked.push(file.path) });
+    assert.deepEqual(checked, [source.path]);
+    assert.deepEqual(issues, [], "the original id stays unique");
+  });
+}
+
 function createConfig(overrides?: Partial<MdbaseConfig["settings"]>): MdbaseConfig {
   return {
     spec_version: "0.2.1",
