@@ -250,8 +250,15 @@ export async function chooseAgain(sync: NativeSync) {
  * copy, never a loss). Device choices stay: they are about this device.
  */
 export async function releaseCollection(sync: NativeSync) {
-  const { version, vaultId, port, vaultLocation, device } = sync.data;
-  sync.data = { version, vaultId, paths: {}, ...(port === undefined ? {} : { port }), ...(vaultLocation === undefined ? {} : { vaultLocation }), ...(device === undefined ? {} : { device }) };
+  await sync.checkOwnership();
+  const { version, vaultId, markerSince, port, vaultLocation, device } = sync.data;
+  sync.data = {
+    version, vaultId, paths: {},
+    ...(markerSince === undefined ? {} : { markerSince }),
+    ...(port === undefined ? {} : { port }),
+    ...(vaultLocation === undefined ? {} : { vaultLocation }),
+    ...(device === undefined ? {} : { device }),
+  };
   sync.merge = null; sync.totals = null; sync.lastSynced = null; sync.pickManually = true;
   await sync.persist();
   await sync.writeMarker();

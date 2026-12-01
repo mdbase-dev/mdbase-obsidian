@@ -1077,6 +1077,56 @@ test("choose another collection after a stop releases the vault, keeps the notes
   await f.native.onPhase({ kind: "choosing", collections: [{ id: "other", name: "Other" }] });
   assert.deepEqual(calls.map(c => c[0]), ["chooseAnother"]);
 });
+for (const action of ["chooseAgain", "signOut"]) {
+  test(`deleted collection recovery keeps ownership after ${action} and on reload`, async t => {
+    const f = fixture(t);
+    delete f.native.checkOwnership; // Exercise the same disk check as the heartbeat.
+    f.native.mirroring = false;
+    await f.native.claim("gone");
+    f.baseline();
+    const since = f.native.data.markerSince;
+    await f.native.onPhase({ kind: "problem", collectionId: "gone", problem: {
+      key: "collection_deleted", title: "Collection deleted", action: "choose_collection",
+    } });
+    assert.match(f.native.statusText, /Collection deleted/);
+    const calls = [];
+    f.native.call = async method => {
+      calls.push(method);
+      if (method === "chooseAnother") await f.native.onPhase({ kind: "choosing", collections: [{ id: "other", name: "Other" }] });
+      if (method === "signOut") await f.native.onPhase({ kind: "signed_out" });
+      return {};
+    };
+    await f.native[action]();
+    await f.native.checkOwnership();
+    f.native.data = await f.native.readData();
+    await f.native.checkOwnership();
+    assert.equal(f.native.data.markerSince, since);
+    assert.equal(f.native.data.collectionId, undefined);
+    if (action === "chooseAgain") await f.native.select("other");
+    assert.deepEqual(calls, action === "chooseAgain" ? ["chooseAnother", "select"] : ["signOut"]);
+    assert.equal(f.read("note.md"), "base");
+  });
+}
+test("a heartbeat during collection release waits for the unbound marker", async t => {
+  const f = fixture(t);
+  delete f.native.checkOwnership;
+  f.native.mirroring = false;
+  await f.native.claim("gone");
+  const persist = f.native.persist.bind(f.native);
+  const saving = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  f.native.persist = async () => {
+    saving.resolve();
+    await resume.promise;
+    return persist();
+  };
+  const release = f.native.releaseCollection();
+  await saving.promise;
+  const heartbeat = f.native.refreshMarker();
+  resume.resolve();
+  await Promise.all([release, heartbeat]);
+  await f.native.checkOwnership();
+});
 test("sign out releases the vault and keeps the notes; a refusal changes nothing (issue 65)", async t => {
   const f = fixture(t); f.baseline();
   f.native.data.collectionId = "c"; f.native.data.cursor = "4";
@@ -1158,6 +1208,22 @@ test("a stale marker is replaced only after Set up sync here, and the next host 
   assert.notEqual(fresh.native.phase.kind, "blocked");
   assert.equal(fresh.frames.length, 1, "the fresh host started sync");
   assert.deepEqual(fresh.notices, []);
+});
+
+test("a vault already released by 0.6.1 can reclaim its marker through Set up sync here", async t => {
+  const f = fixture(t);
+  f.put("witness.md", "local note");
+  const marker = { host: "obsidian", pid: process.pid, collection_id: null, heartbeat_ms: Date.now() };
+  const journal = { version: 1, vaultId: "test-vault", paths: {} };
+  const blocked = await startOver(t, f, marker, journal);
+  assert.equal(blocked.native.phase.takeover, true);
+  blocked.native.onunload();
+  await blocked.native.released;
+  const recovered = await startOver(t, f, marker, undefined, blocked.native.blockedMarker);
+  assert.equal(recovered.frames.length, 1);
+  await recovered.native.checkOwnership();
+  assert.equal(recovered.native.data.vaultId, journal.vaultId);
+  assert.equal(f.read("witness.md"), "local note");
 });
 
 test("Set up sync here refuses when the marker changed or came alive since it was offered", async t => {
