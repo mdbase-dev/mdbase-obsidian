@@ -1080,6 +1080,7 @@ msgstr "Checking sync"
 #: src/sync/native/pass.ts
 #: src/sync/native/plugin.ts
 #: src/sync/native/session.ts
+#: src/sync/words.ts
 msgid "Checking your files"
 msgstr "Checking your files"
 
@@ -3009,6 +3010,10 @@ msgstr "Ready-made types"
 msgid "Received"
 msgstr "Received"
 
+#: src/sync/words.ts
+msgid "Reconnecting"
+msgstr "Reconnecting"
+
 #: src/workspace/types/setup.ts
 msgid "Record files rewritten"
 msgstr "Record files rewritten"
@@ -3163,6 +3168,10 @@ msgstr "Save the type to preview matching notes."
 #: src/workspace/typesPane.ts
 msgid "Saved {savedPath}."
 msgstr "Saved {savedPath}."
+
+#: src/sync/words.ts
+msgid "Saved on this device"
+msgstr "Saved on this device"
 
 #: main.ts
 msgid "Saving the type failed and automatic recovery also failed. Review '{originalPath}' and '{targetPath}'. {errorMessage}; recovery: {recoveryMessage}"
@@ -3477,6 +3486,7 @@ msgid "Sync needs attention"
 msgstr "Sync needs attention"
 
 #: src/sync/native/session.ts
+#: src/sync/words.ts
 msgid "Sync needs attention. Your files are kept on this device."
 msgstr "Sync needs attention. Your files are kept on this device."
 
@@ -4287,6 +4297,7 @@ msgid "Waiting for your choice"
 msgstr "Waiting for your choice"
 
 #: src/sync/native/failures.ts
+#: src/workspace/syncPane.ts
 msgid "Waiting to confirm"
 msgstr "Waiting to confirm"
 

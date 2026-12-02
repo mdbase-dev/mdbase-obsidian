@@ -1080,6 +1080,7 @@ msgstr "Synchronisierung wird geprüft"
 #: src/sync/native/pass.ts
 #: src/sync/native/plugin.ts
 #: src/sync/native/session.ts
+#: src/sync/words.ts
 msgid "Checking your files"
 msgstr "Ihre Dateien werden geprüft"
 
@@ -3009,6 +3010,10 @@ msgstr "Vorgefertigte Typen"
 msgid "Received"
 msgstr "Empfangen"
 
+#: src/sync/words.ts
+msgid "Reconnecting"
+msgstr "Verbindung wird wiederhergestellt"
+
 #: src/workspace/types/setup.ts
 msgid "Record files rewritten"
 msgstr "Datensatzdateien neu geschrieben"
@@ -3163,6 +3168,10 @@ msgstr "Speichern Sie den Typ, um passende Notizen in der Vorschau anzuzeigen."
 #: src/workspace/typesPane.ts
 msgid "Saved {savedPath}."
 msgstr "{savedPath} gespeichert."
+
+#: src/sync/words.ts
+msgid "Saved on this device"
+msgstr "Auf diesem Gerät gespeichert"
 
 #: main.ts
 msgid "Saving the type failed and automatic recovery also failed. Review '{originalPath}' and '{targetPath}'. {errorMessage}; recovery: {recoveryMessage}"
@@ -3477,6 +3486,7 @@ msgid "Sync needs attention"
 msgstr "Synchronisierung erfordert Aufmerksamkeit"
 
 #: src/sync/native/session.ts
+#: src/sync/words.ts
 msgid "Sync needs attention. Your files are kept on this device."
 msgstr "Die Synchronisierung erfordert Aufmerksamkeit. Ihre Dateien bleiben auf diesem Gerät erhalten."
 
@@ -4287,6 +4297,7 @@ msgid "Waiting for your choice"
 msgstr "Warten auf Ihre Entscheidung"
 
 #: src/sync/native/failures.ts
+#: src/workspace/syncPane.ts
 msgid "Waiting to confirm"
 msgstr "Warten auf Bestätigung"
 
