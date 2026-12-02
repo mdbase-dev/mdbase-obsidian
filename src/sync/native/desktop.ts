@@ -4,6 +4,7 @@ import { nativeModule } from "./node";
 import { stageDownload } from "./download";
 import { validVaultPort } from "../ownership";
 import { vaultNamespace } from "./host";
+import { decodeZ85 } from "./z85.mjs";
 import packedAssets from "embedded:assets";
 
 const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".wasm": "application/wasm" };
@@ -289,10 +290,10 @@ export class DesktopHost implements EngineHost {
         if (request.searchParams.get("bridge") !== options.capability) { res.writeHead(403).end(); return; }
         rel = "/index.html";
       }
-      const packed = (packedAssets)[rel];
+      const packed = packedAssets[rel];
       if (!packed) { res.writeHead(404).end(); return; }
       let bytes = this.assets.get(rel);
-      if (!bytes) { bytes = this.gunzipSync(Buffer.from(packed, "base64")); this.assets.set(rel, bytes); }
+      if (!bytes) { bytes = this.gunzipSync(decodeZ85(rel, packed)); this.assets.set(rel, bytes); }
       if (!this.served.has(rel)) { this.served.add(rel); options.log(`memory asset ${rel} (${bytes.length} bytes)`); }
       res.writeHead(200, { "content-type": TYPES[this.path.extname(rel)] ?? "application/octet-stream", "content-length": bytes.length, "cache-control": "no-store", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" });
       res.end(bytes);

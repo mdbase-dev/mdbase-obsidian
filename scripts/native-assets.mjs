@@ -1,12 +1,13 @@
-// URL-addressed SDK tree, embedded lazily in the desktop-only host.
+// URL-addressed SDK tree, embedded lazily for the desktop and mobile sync hosts.
 import { build } from "esbuild";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { checkNativeSdk } from "./native-sdk-contract.mjs";
+import { encodeZ85 } from "../src/sync/native/z85.mjs";
 
-export async function nativeAssets() {
+export async function nativeAssetBytes() {
   const index = process.argv.indexOf("--native-sdk");
   const sdk = resolve(index < 0 ? "node_modules/@mdbase-dev/sdk" : process.argv[index + 1]);
   const environment = process.argv.includes("--lab") ? "lab" : process.argv.includes("--staging") ? "staging" : "production";
@@ -52,5 +53,10 @@ export async function nativeAssets() {
     } }],
   });
   assets["/app.js"] = Buffer.from(page.outputFiles[0].contents);
-  return Object.fromEntries(Object.entries(assets).map(([url, bytes]) => [url, gzipSync(bytes, { level: 9 }).toString("base64")]));
+  return assets;
+}
+
+export async function nativeAssets() {
+  const assets = await nativeAssetBytes();
+  return Object.fromEntries(Object.entries(assets).map(([url, bytes]) => [url, encodeZ85(gzipSync(bytes, { level: 9 }))]));
 }

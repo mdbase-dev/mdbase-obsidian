@@ -1,5 +1,6 @@
 import type { App, DataAdapter, PluginManifest } from "obsidian";
 import { requireApiVersion } from "obsidian";
+import { decodeZ85, type PackedAsset } from "./z85.mjs";
 import packedAssets from "embedded:assets";
 import type { DownloadOptions, EngineHost, EngineOptions, HostResult } from "./host";
 import { vaultNamespace } from "./host";
@@ -27,8 +28,8 @@ export function mobileOrigin(origin: string): string {
 export function normalizeMobileResourcePath(resource: string): string {
   return resource.split(/[?#]/)[0].replace(/(\/Containers\/Data\/Application\/)[0-9a-fA-F-]+(\/)/, "$1<container>$2");
 }
-export async function decodeAsset(packed: string): Promise<Uint8Array> {
-  const compressed = Uint8Array.from(atob(packed), character => character.charCodeAt(0));
+export async function decodeAsset(asset: string, packed: PackedAsset): Promise<Uint8Array> {
+  const compressed = decodeZ85(asset, packed);
   const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream("gzip"));
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
@@ -193,7 +194,7 @@ export class MobileHost implements EngineHost {
       if (stopped()) throw new Error("Sync host stopped");
       const file = `${directory}${asset}`;
       await this.mkdir(this.dirname(file));
-      const bytes = await decodeAsset(packed);
+      const bytes = await decodeAsset(asset, packed);
       await this.writeBytes(file, bytes);
       if (stopped()) throw new Error("Sync host stopped");
       if (asset === "/sdk/application/worker.js") this.workerPage = URL.createObjectURL(new Blob([buffer(bytes)], { type: "text/javascript" }));
