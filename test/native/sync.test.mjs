@@ -728,6 +728,24 @@ test("going offline during an upload reaches the UI without replacing the progre
   await f.native.onPhase({ kind: "ready", collectionId: "c", sync: { state: "saving", connection: "online", health: null, pending: 14 } });
   assert.deepEqual(seen, [["Uploading 83 of 500 notes", "saved_on_device"], ["Uploading 83 of 500 notes", "saving"]]);
 });
+test("an active pass publishes loss and recovery of reachability within one SDK state", async t => {
+  const { native } = fixture(t);
+  const seen = [];
+  native.admitting = true;
+  native.syncingFiles = true;
+  native.statusText = "Uploading notes";
+  native.statusKind = "busy";
+  const phase = health => ({ kind: "ready", collectionId: "c", sync: {
+    state: "saved_on_device", connection: "reconnecting", pending: 2, health,
+  } });
+  native.phase = phase("server_busy");
+  native.changed = (text, next) => seen.push([text, next.sync.health]);
+  await native.onPhase(phase("unreachable"));
+  await native.onPhase(phase("unreachable"));
+  await native.onPhase(phase("server_busy"));
+  assert.deepEqual(seen, [["Uploading notes", "unreachable"], ["Uploading notes", "server_busy"]]);
+});
+
 test("a locked Private collection waits for its key instead of stopping sync", async t => {
   const f = fixture(t); const seen = [], calls = [];
   f.native.changed = text => seen.push(text);
