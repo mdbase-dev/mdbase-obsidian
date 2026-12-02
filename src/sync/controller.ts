@@ -399,7 +399,7 @@ export class SyncController {
     this.clientFor = collection.id;
     this.set({ link: "connecting" });
     try {
-      const sdk = await import("@mdbase-dev/sdk/thin-client");
+      const sdk = await import("./daemonSdk");
       const staticKey = await sdk.loadOrCreateClientKey("mdbase-obsidian");
       const connector = sdk.localLinkConnector({
         collection: collection.id,
