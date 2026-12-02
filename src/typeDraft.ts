@@ -133,7 +133,7 @@ function validateDefinition(
         code: "unknown_link_target",
         severity: "error",
         path,
-        message: t`The target type '${target}' is not installed in this collection.`,
+        message: t`The target type ''${target}'' is not installed in this collection.`,
       });
     }
   }
@@ -174,7 +174,7 @@ function validateDefinition(
           code: "duplicate_field_name",
           severity: "error",
           path: childPath,
-          message: t`The nested field '${name}' is declared more than once.`,
+          message: t`The nested field ''${name}'' is declared more than once.`,
         });
       }
       seen.add(name);
@@ -219,7 +219,7 @@ export function validateTypeDraft(
         code: "duplicate_field_name",
         severity: "error",
         path,
-        message: t`The field '${name}' is declared more than once.`,
+        message: t`The field ''${name}'' is declared more than once.`,
       });
     }
     seen.add(name);
@@ -232,7 +232,7 @@ export function validateTypeDraft(
       code: "display_field_missing",
       severity: "error",
       path: "identity.displayNameKey",
-      message: t`The display field '${displayField}' is not declared.`,
+      message: t`The display field ''${displayField}'' is not declared.`,
     });
   }
 
@@ -277,7 +277,7 @@ export function describeTypeChanges(
 ): TypeDraftChange[] {
   if (!original) {
     const typeName = current.name || t`Untitled type`;
-    return [{ code: "create_type", risk: "safe", summary: t`Create the type '${typeName}'.` }];
+    return [{ code: "create_type", risk: "safe", summary: t`Create the type ''${typeName}''.` }];
   }
   const changes: TypeDraftChange[] = [];
   if (original.name !== current.name) {
@@ -286,7 +286,7 @@ export function describeTypeChanges(
     changes.push({
       code: "rename_type",
       risk: "high",
-      summary: t`Rename the type from '${oldName}' to '${newName}'. Existing type references may need review.`,
+      summary: t`Rename the type from ''${oldName}'' to ''${newName}''. Existing type references may need review.`,
     });
   }
   if (original.description !== current.description || original.displayNameKey !== current.displayNameKey) {
@@ -345,14 +345,14 @@ export function describeTypeChanges(
       changes.push({
         code: "change_field_type",
         risk: "high",
-        summary: t`Change '${name}' from ${previousType} to ${nextType}.`,
+        summary: t`Change ''${name}'' from ${previousType} to ${nextType}.`,
       });
     }
     if (previous.definition.required !== true && next.definition.required === true) {
       changes.push({
         code: "require_field",
         risk: "high",
-        summary: t`Make '${name}' required. Existing records may become invalid.`,
+        summary: t`Make ''${name}'' required. Existing records may become invalid.`,
       });
     }
     if (
@@ -363,7 +363,7 @@ export function describeTypeChanges(
       changes.push({
         code: "field_rules",
         risk: "review",
-        summary: t`Update validation or documentation for '${name}'.`,
+        summary: t`Update validation or documentation for ''${name}''.`,
       });
     }
   }

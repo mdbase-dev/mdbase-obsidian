@@ -29,7 +29,7 @@ export function validateMdbaseTypeName(input: string): string {
     throw new Error(t`Type name may contain only letters, numbers, hyphens, and underscores.`);
   }
   if (RESERVED_TYPE_NAMES.has(name.toLowerCase())) {
-    throw new Error(t`Type name '${name}' is reserved.`);
+    throw new Error(t`Type name ''${name}'' is reserved.`);
   }
   return name;
 }

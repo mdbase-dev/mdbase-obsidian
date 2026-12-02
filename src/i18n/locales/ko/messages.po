@@ -980,8 +980,8 @@ msgid "Catalog unavailable ({status}). Your vault is unchanged. Try again when o
 msgstr "카탈로그를 사용할 수 없습니다 ({status}). 보관함은 변경되지 않았습니다. 온라인 상태에서 다시 시도하세요."
 
 #: src/typeDraft.ts
-msgid "Change '{name}' from {previousType} to {nextType}."
-msgstr "'{name}'의 타입을 {previousType}에서 {nextType}(으)로 변경합니다."
+msgid "Change ''{name}'' from {previousType} to {nextType}."
+msgstr "''{name}''의 타입을 {previousType}에서 {nextType}(으)로 변경합니다."
 
 #: src/typeDraft.ts
 msgid "Change the suggested path for new records."
@@ -1308,8 +1308,8 @@ msgid "Create note from type"
 msgstr "타입에서 노트 만들기"
 
 #: src/typeDraft.ts
-msgid "Create the type '{typeName}'."
-msgstr "'{typeName}' 타입을 만듭니다."
+msgid "Create the type ''{typeName}''."
+msgstr "''{typeName}'' 타입을 만듭니다."
 
 #: src/workspace/types/typeList.ts
 msgid "Create type"
@@ -2067,8 +2067,8 @@ msgid "Locked"
 msgstr "잠김"
 
 #: src/typeDraft.ts
-msgid "Make '{name}' required. Existing records may become invalid."
-msgstr "'{name}'을(를) 필수로 설정합니다. 기존 레코드가 유효하지 않게 될 수 있습니다."
+msgid "Make ''{name}'' required. Existing records may become invalid."
+msgstr "''{name}''을(를) 필수로 설정합니다. 기존 레코드가 유효하지 않게 될 수 있습니다."
 
 #: src/settingsTab.ts
 #: src/workspace/syncPane.ts
@@ -2824,8 +2824,8 @@ msgid "On this device"
 msgstr "이 기기에서"
 
 #: src/modals.ts
-msgid "Only the '{field}' frontmatter field changes in each note. Notes that changed since validation are skipped."
-msgstr "각 노트의 '{field}' 프런트매터 필드만 변경됩니다. 검증 이후 변경된 노트는 건너뜁니다."
+msgid "Only the ''{field}'' frontmatter field changes in each note. Notes that changed since validation are skipped."
+msgstr "각 노트의 ''{field}'' 프런트매터 필드만 변경됩니다. 검증 이후 변경된 노트는 건너뜁니다."
 
 #: src/modals.ts
 msgid "Only the affected frontmatter field changes in each note. Notes that changed since validation are skipped."
@@ -3085,8 +3085,8 @@ msgid "Rename is waiting"
 msgstr "이름 변경 대기 중"
 
 #: src/typeDraft.ts
-msgid "Rename the type from '{oldName}' to '{newName}'. Existing type references may need review."
-msgstr "타입 이름을 '{oldName}'에서 '{newName}'(으)로 변경합니다. 기존 타입 참조를 검토해야 할 수 있습니다."
+msgid "Rename the type from ''{oldName}'' to ''{newName}''. Existing type references may need review."
+msgstr "타입 이름을 ''{oldName}''에서 ''{newName}''(으)로 변경합니다. 기존 타입 참조를 검토해야 할 수 있습니다."
 
 #: src/typeDraft.ts
 msgid "Reorder fields."
@@ -3174,8 +3174,8 @@ msgid "Saved on this device"
 msgstr "이 기기에 저장됨"
 
 #: main.ts
-msgid "Saving the type failed and automatic recovery also failed. Review '{originalPath}' and '{targetPath}'. {errorMessage}; recovery: {recoveryMessage}"
-msgstr "타입 저장과 자동 복구에 모두 실패했습니다. '{originalPath}' 및 '{targetPath}'을(를) 검토하세요. {errorMessage}; 복구: {recoveryMessage}"
+msgid "Saving the type failed and automatic recovery also failed. Review ''{originalPath}'' and ''{targetPath}''. {errorMessage}; recovery: {recoveryMessage}"
+msgstr "타입 저장과 자동 복구에 모두 실패했습니다. ''{originalPath}'' 및 ''{targetPath}''을(를) 검토하세요. {errorMessage}; 복구: {recoveryMessage}"
 
 #: src/sync/controller.ts
 msgid "Saving your choice"
@@ -3643,16 +3643,16 @@ msgid "The default is not one of the allowed values."
 msgstr "기본값이 허용 값에 포함되지 않습니다."
 
 #: src/migration.ts
-msgid "The display field '{displayField}' is not declared, so collection.display was omitted."
-msgstr "표시 필드 '{displayField}'이(가) 선언되지 않아 collection.display를 생략했습니다."
+msgid "The display field ''{displayField}'' is not declared, so collection.display was omitted."
+msgstr "표시 필드 ''{displayField}''이(가) 선언되지 않아 collection.display를 생략했습니다."
 
 #: src/typeDraft.ts
-msgid "The display field '{displayField}' is not declared."
-msgstr "표시 필드 '{displayField}'이(가) 선언되지 않았습니다."
+msgid "The display field ''{displayField}'' is not declared."
+msgstr "표시 필드 ''{displayField}''이(가) 선언되지 않았습니다."
 
 #: src/typeDraft.ts
-msgid "The field '{name}' is declared more than once."
-msgstr "필드 '{name}'이(가) 두 번 이상 선언되었습니다."
+msgid "The field ''{name}'' is declared more than once."
+msgstr "필드 ''{name}''이(가) 두 번 이상 선언되었습니다."
 
 #: main.ts
 msgid "The field changed or no safe quick fix is available. Revalidate the note."
@@ -3688,8 +3688,8 @@ msgid "The moved item's identity or kind doesn't match. Local files are unchange
 msgstr "이동한 항목의 ID 또는 종류가 일치하지 않습니다. 로컬 파일은 변경되지 않았습니다. 경로를 확인한 후 다시 시도하세요."
 
 #: src/typeDraft.ts
-msgid "The nested field '{name}' is declared more than once."
-msgstr "중첩 필드 '{name}'이(가) 두 번 이상 선언되었습니다."
+msgid "The nested field ''{name}'' is declared more than once."
+msgstr "중첩 필드 ''{name}''이(가) 두 번 이상 선언되었습니다."
 
 #: src/typeDraft.ts
 msgid "The pattern is not a valid regular expression: {reason}"
@@ -3712,8 +3712,8 @@ msgid "The synced history went backwards. mdbase stopped to keep your notes safe
 msgstr "동기화 기록이 이전 상태로 되돌아갔습니다. mdbase가 노트를 안전하게 보호하기 위해 중지했습니다."
 
 #: src/typeDraft.ts
-msgid "The target type '{target}' is not installed in this collection."
-msgstr "대상 타입 '{target}'이(가) 이 컬렉션에 설치되지 않았습니다."
+msgid "The target type ''{target}'' is not installed in this collection."
+msgstr "대상 타입 ''{target}''이(가) 이 컬렉션에 설치되지 않았습니다."
 
 #: src/workspace/syncPane.ts
 msgid "The text was changed on two devices. mdbase kept one version."
@@ -4023,8 +4023,8 @@ msgid "Type file not found: {path}"
 msgstr "타입 파일을 찾을 수 없습니다: {path}"
 
 #: src/typeModel.ts
-msgid "Type name '{name}' is reserved."
-msgstr "타입 이름 '{name}'은(는) 예약되어 있습니다."
+msgid "Type name ''{name}'' is reserved."
+msgstr "타입 이름 ''{name}''은(는) 예약되어 있습니다."
 
 #: main.ts
 #: src/typeModel.ts
@@ -4168,12 +4168,12 @@ msgid "Update the type's identity and display metadata."
 msgstr "타입의 ID 및 표시 메타데이터를 업데이트합니다."
 
 #: src/typeDraft.ts
-msgid "Update validation or documentation for '{name}'."
-msgstr "'{name}'의 검증 또는 문서를 업데이트합니다."
+msgid "Update validation or documentation for ''{name}''."
+msgstr "''{name}''의 검증 또는 문서를 업데이트합니다."
 
 #: main.ts
-msgid "Updated '{field}' in {fileName}"
-msgstr "{fileName}에서 '{field}'을(를) 업데이트했습니다"
+msgid "Updated ''{field}'' in {fileName}"
+msgstr "{fileName}에서 ''{field}''을(를) 업데이트했습니다"
 
 #: src/sync/words.ts
 msgid "Updating"

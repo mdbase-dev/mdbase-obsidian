@@ -34,3 +34,24 @@ test("shows backslashes in user values literally", () => {
   const path = String.raw`C:\x41\u0042`;
   assert.equal(i18n._({ id: "test.literal", message: "Open {path}", values: { path } }), `Open ${path}`);
 });
+
+test("no compiled message shows a placeholder as literal text", async () => {
+  // In ICU MessageFormat an apostrophe before `{` starts quoted text, so a
+  // message written as `'${name}'` renders the literal `{name}` (#317). Write
+  // `''${name}''` for quotes around a value, or use typographic quotes.
+  const { readdirSync, readFileSync } = await import("node:fs");
+  const root = "src/i18n/locales";
+  const strings = (value: unknown): string[] => typeof value === "string" ? [value]
+    : Array.isArray(value) ? value.flatMap(strings)
+    : value && typeof value === "object" ? Object.values(value).flatMap(strings) : [];
+  const literal: string[] = [];
+  const locales = readdirSync(root);
+  assert.ok(locales.length > 1);
+  for (const locale of locales) {
+    const { messages } = JSON.parse(readFileSync(`${root}/${locale}/messages.json`, "utf8")) as { messages: Record<string, unknown> };
+    for (const [id, message] of Object.entries(messages)) {
+      if (strings(message).some(text => /\{[A-Za-z_]\w*\}/.test(text))) literal.push(`${locale} ${id}: ${JSON.stringify(message)}`);
+    }
+  }
+  assert.deepEqual(literal, []);
+});

@@ -980,8 +980,8 @@ msgid "Catalog unavailable ({status}). Your vault is unchanged. Try again when o
 msgstr "目录不可用（{status}）。你的仓库未更改。请联网后重试。"
 
 #: src/typeDraft.ts
-msgid "Change '{name}' from {previousType} to {nextType}."
-msgstr "将 '{name}' 从 {previousType} 更改为 {nextType}。"
+msgid "Change ''{name}'' from {previousType} to {nextType}."
+msgstr "将 ''{name}'' 从 {previousType} 更改为 {nextType}。"
 
 #: src/typeDraft.ts
 msgid "Change the suggested path for new records."
@@ -1308,8 +1308,8 @@ msgid "Create note from type"
 msgstr "根据类型创建笔记"
 
 #: src/typeDraft.ts
-msgid "Create the type '{typeName}'."
-msgstr "创建类型 '{typeName}'。"
+msgid "Create the type ''{typeName}''."
+msgstr "创建类型 ''{typeName}''。"
 
 #: src/workspace/types/typeList.ts
 msgid "Create type"
@@ -2067,8 +2067,8 @@ msgid "Locked"
 msgstr "已锁定"
 
 #: src/typeDraft.ts
-msgid "Make '{name}' required. Existing records may become invalid."
-msgstr "将 '{name}' 设为必填。现有记录可能变为无效。"
+msgid "Make ''{name}'' required. Existing records may become invalid."
+msgstr "将 ''{name}'' 设为必填。现有记录可能变为无效。"
 
 #: src/settingsTab.ts
 #: src/workspace/syncPane.ts
@@ -2824,8 +2824,8 @@ msgid "On this device"
 msgstr "在此设备上"
 
 #: src/modals.ts
-msgid "Only the '{field}' frontmatter field changes in each note. Notes that changed since validation are skipped."
-msgstr "每篇笔记中只有 '{field}' frontmatter 字段会更改。验证后发生更改的笔记将被跳过。"
+msgid "Only the ''{field}'' frontmatter field changes in each note. Notes that changed since validation are skipped."
+msgstr "每篇笔记中只有 ''{field}'' frontmatter 字段会更改。验证后发生更改的笔记将被跳过。"
 
 #: src/modals.ts
 msgid "Only the affected frontmatter field changes in each note. Notes that changed since validation are skipped."
@@ -3085,8 +3085,8 @@ msgid "Rename is waiting"
 msgstr "重命名正在等待"
 
 #: src/typeDraft.ts
-msgid "Rename the type from '{oldName}' to '{newName}'. Existing type references may need review."
-msgstr "将类型从 '{oldName}' 重命名为 '{newName}'。现有类型引用可能需要检查。"
+msgid "Rename the type from ''{oldName}'' to ''{newName}''. Existing type references may need review."
+msgstr "将类型从 ''{oldName}'' 重命名为 ''{newName}''。现有类型引用可能需要检查。"
 
 #: src/typeDraft.ts
 msgid "Reorder fields."
@@ -3174,8 +3174,8 @@ msgid "Saved on this device"
 msgstr "已保存在此设备上"
 
 #: main.ts
-msgid "Saving the type failed and automatic recovery also failed. Review '{originalPath}' and '{targetPath}'. {errorMessage}; recovery: {recoveryMessage}"
-msgstr "保存类型失败，自动恢复也失败。请检查 '{originalPath}' 和 '{targetPath}'。{errorMessage}；恢复：{recoveryMessage}"
+msgid "Saving the type failed and automatic recovery also failed. Review ''{originalPath}'' and ''{targetPath}''. {errorMessage}; recovery: {recoveryMessage}"
+msgstr "保存类型失败，自动恢复也失败。请检查 ''{originalPath}'' 和 ''{targetPath}''。{errorMessage}；恢复：{recoveryMessage}"
 
 #: src/sync/controller.ts
 msgid "Saving your choice"
@@ -3643,16 +3643,16 @@ msgid "The default is not one of the allowed values."
 msgstr "默认值不在允许值中。"
 
 #: src/migration.ts
-msgid "The display field '{displayField}' is not declared, so collection.display was omitted."
-msgstr "显示字段 '{displayField}' 未声明，因此已省略 collection.display。"
+msgid "The display field ''{displayField}'' is not declared, so collection.display was omitted."
+msgstr "显示字段 ''{displayField}'' 未声明，因此已省略 collection.display。"
 
 #: src/typeDraft.ts
-msgid "The display field '{displayField}' is not declared."
-msgstr "显示字段 '{displayField}' 未声明。"
+msgid "The display field ''{displayField}'' is not declared."
+msgstr "显示字段 ''{displayField}'' 未声明。"
 
 #: src/typeDraft.ts
-msgid "The field '{name}' is declared more than once."
-msgstr "字段 '{name}' 被多次声明。"
+msgid "The field ''{name}'' is declared more than once."
+msgstr "字段 ''{name}'' 被多次声明。"
 
 #: main.ts
 msgid "The field changed or no safe quick fix is available. Revalidate the note."
@@ -3688,8 +3688,8 @@ msgid "The moved item's identity or kind doesn't match. Local files are unchange
 msgstr "移动项目的身份或种类不匹配。本地文件未更改；请检查路径后重试。"
 
 #: src/typeDraft.ts
-msgid "The nested field '{name}' is declared more than once."
-msgstr "嵌套字段 '{name}' 被多次声明。"
+msgid "The nested field ''{name}'' is declared more than once."
+msgstr "嵌套字段 ''{name}'' 被多次声明。"
 
 #: src/typeDraft.ts
 msgid "The pattern is not a valid regular expression: {reason}"
@@ -3712,8 +3712,8 @@ msgid "The synced history went backwards. mdbase stopped to keep your notes safe
 msgstr "同步历史发生倒退。mdbase 已停止同步以保护笔记。"
 
 #: src/typeDraft.ts
-msgid "The target type '{target}' is not installed in this collection."
-msgstr "此集合中未安装目标类型 '{target}'。"
+msgid "The target type ''{target}'' is not installed in this collection."
+msgstr "此集合中未安装目标类型 ''{target}''。"
 
 #: src/workspace/syncPane.ts
 msgid "The text was changed on two devices. mdbase kept one version."
@@ -4023,8 +4023,8 @@ msgid "Type file not found: {path}"
 msgstr "找不到类型文件：{path}"
 
 #: src/typeModel.ts
-msgid "Type name '{name}' is reserved."
-msgstr "类型名称 '{name}' 为保留名称。"
+msgid "Type name ''{name}'' is reserved."
+msgstr "类型名称 ''{name}'' 为保留名称。"
 
 #: main.ts
 #: src/typeModel.ts
@@ -4168,12 +4168,12 @@ msgid "Update the type's identity and display metadata."
 msgstr "更新类型的身份和显示元数据。"
 
 #: src/typeDraft.ts
-msgid "Update validation or documentation for '{name}'."
-msgstr "更新 '{name}' 的验证规则或文档。"
+msgid "Update validation or documentation for ''{name}''."
+msgstr "更新 ''{name}'' 的验证规则或文档。"
 
 #: main.ts
-msgid "Updated '{field}' in {fileName}"
-msgstr "已更新 {fileName} 中的 '{field}'"
+msgid "Updated ''{field}'' in {fileName}"
+msgstr "已更新 {fileName} 中的 ''{field}''"
 
 #: src/sync/words.ts
 msgid "Updating"

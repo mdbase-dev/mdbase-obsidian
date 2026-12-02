@@ -7,6 +7,7 @@ import {
   typeModelsEqual,
   validateTypeDraft,
 } from "../src/typeDraft";
+import { activateLanguage } from "../src/i18n/runtime";
 
 test("type draft revisions are stable and distinguish source changes", () => {
   assert.equal(sourceRevision("hello"), sourceRevision("hello"));
@@ -54,4 +55,16 @@ test("a fixed (const) field is shown in the editor and saved unchanged", async (
   const saved = frontmatterFromTypeModel(model) as { schema: { value: { properties: Record<string, unknown> } } };
   assert.deepEqual(saved.schema.value.properties.type, { const: "book" });
   assert.deepEqual(saved.schema.value.properties.title, { type: "string", minLength: 1 });
+});
+
+test("a link to a type that isn't installed names the missing type", (t) => {
+  t.after(() => activateLanguage("en"));
+  const model = createDefaultTypeModel();
+  model.name = "book";
+  model.fields.push({ name: "author", definition: { type: "link", target: "person" } });
+  const message = () => validateTypeDraft(model, { knownTypes: ["book"] })
+    .find((diagnostic) => diagnostic.code === "unknown_link_target")?.message;
+  assert.equal(message(), "The target type 'person' is not installed in this collection.");
+  activateLanguage("ja");
+  assert.equal(message(), "参照先タイプ「person」はこのコレクションにインストールされていません。");
 });

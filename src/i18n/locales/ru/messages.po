@@ -980,8 +980,8 @@ msgid "Catalog unavailable ({status}). Your vault is unchanged. Try again when o
 msgstr "Каталог недоступен ({status}). Ваше хранилище не изменено. Повторите попытку после подключения к сети."
 
 #: src/typeDraft.ts
-msgid "Change '{name}' from {previousType} to {nextType}."
-msgstr "Изменить тип '{name}' с {previousType} на {nextType}."
+msgid "Change ''{name}'' from {previousType} to {nextType}."
+msgstr "Изменить тип ''{name}'' с {previousType} на {nextType}."
 
 #: src/typeDraft.ts
 msgid "Change the suggested path for new records."
@@ -1308,8 +1308,8 @@ msgid "Create note from type"
 msgstr "Создать заметку из типа"
 
 #: src/typeDraft.ts
-msgid "Create the type '{typeName}'."
-msgstr "Создать тип '{typeName}'."
+msgid "Create the type ''{typeName}''."
+msgstr "Создать тип ''{typeName}''."
 
 #: src/workspace/types/typeList.ts
 msgid "Create type"
@@ -2067,8 +2067,8 @@ msgid "Locked"
 msgstr "Заблокировано"
 
 #: src/typeDraft.ts
-msgid "Make '{name}' required. Existing records may become invalid."
-msgstr "Сделать '{name}' обязательным. Существующие записи могут стать недействительными."
+msgid "Make ''{name}'' required. Existing records may become invalid."
+msgstr "Сделать ''{name}'' обязательным. Существующие записи могут стать недействительными."
 
 #: src/settingsTab.ts
 #: src/workspace/syncPane.ts
@@ -2824,8 +2824,8 @@ msgid "On this device"
 msgstr "На этом устройстве"
 
 #: src/modals.ts
-msgid "Only the '{field}' frontmatter field changes in each note. Notes that changed since validation are skipped."
-msgstr "В каждой заметке изменяется только поле frontmatter '{field}'. Заметки, изменённые после проверки, пропускаются."
+msgid "Only the ''{field}'' frontmatter field changes in each note. Notes that changed since validation are skipped."
+msgstr "В каждой заметке изменяется только поле frontmatter ''{field}''. Заметки, изменённые после проверки, пропускаются."
 
 #: src/modals.ts
 msgid "Only the affected frontmatter field changes in each note. Notes that changed since validation are skipped."
@@ -3085,8 +3085,8 @@ msgid "Rename is waiting"
 msgstr "Переименование ожидает выполнения"
 
 #: src/typeDraft.ts
-msgid "Rename the type from '{oldName}' to '{newName}'. Existing type references may need review."
-msgstr "Переименовать тип с '{oldName}' на '{newName}'. Возможно, потребуется проверить существующие ссылки на тип."
+msgid "Rename the type from ''{oldName}'' to ''{newName}''. Existing type references may need review."
+msgstr "Переименовать тип с ''{oldName}'' на ''{newName}''. Возможно, потребуется проверить существующие ссылки на тип."
 
 #: src/typeDraft.ts
 msgid "Reorder fields."
@@ -3174,8 +3174,8 @@ msgid "Saved on this device"
 msgstr "Сохранено на этом устройстве"
 
 #: main.ts
-msgid "Saving the type failed and automatic recovery also failed. Review '{originalPath}' and '{targetPath}'. {errorMessage}; recovery: {recoveryMessage}"
-msgstr "Не удалось сохранить тип и выполнить автоматическое восстановление. Проверьте '{originalPath}' и '{targetPath}'. {errorMessage}; восстановление: {recoveryMessage}"
+msgid "Saving the type failed and automatic recovery also failed. Review ''{originalPath}'' and ''{targetPath}''. {errorMessage}; recovery: {recoveryMessage}"
+msgstr "Не удалось сохранить тип и выполнить автоматическое восстановление. Проверьте ''{originalPath}'' и ''{targetPath}''. {errorMessage}; восстановление: {recoveryMessage}"
 
 #: src/sync/controller.ts
 msgid "Saving your choice"
@@ -3643,16 +3643,16 @@ msgid "The default is not one of the allowed values."
 msgstr "Значения по умолчанию нет среди допустимых значений."
 
 #: src/migration.ts
-msgid "The display field '{displayField}' is not declared, so collection.display was omitted."
-msgstr "Отображаемое поле '{displayField}' не указано, поэтому collection.display пропущено."
+msgid "The display field ''{displayField}'' is not declared, so collection.display was omitted."
+msgstr "Отображаемое поле ''{displayField}'' не указано, поэтому collection.display пропущено."
 
 #: src/typeDraft.ts
-msgid "The display field '{displayField}' is not declared."
-msgstr "Отображаемое поле '{displayField}' не указано."
+msgid "The display field ''{displayField}'' is not declared."
+msgstr "Отображаемое поле ''{displayField}'' не указано."
 
 #: src/typeDraft.ts
-msgid "The field '{name}' is declared more than once."
-msgstr "Поле '{name}' указано более одного раза."
+msgid "The field ''{name}'' is declared more than once."
+msgstr "Поле ''{name}'' указано более одного раза."
 
 #: main.ts
 msgid "The field changed or no safe quick fix is available. Revalidate the note."
@@ -3688,8 +3688,8 @@ msgid "The moved item's identity or kind doesn't match. Local files are unchange
 msgstr "Идентификатор или вид перемещённого элемента не совпадает. Локальные файлы не изменены; проверьте пути перед повторной попыткой."
 
 #: src/typeDraft.ts
-msgid "The nested field '{name}' is declared more than once."
-msgstr "Вложенное поле '{name}' указано более одного раза."
+msgid "The nested field ''{name}'' is declared more than once."
+msgstr "Вложенное поле ''{name}'' указано более одного раза."
 
 #: src/typeDraft.ts
 msgid "The pattern is not a valid regular expression: {reason}"
@@ -3712,8 +3712,8 @@ msgid "The synced history went backwards. mdbase stopped to keep your notes safe
 msgstr "Синхронизированная история вернулась к более раннему состоянию. mdbase остановился для сохранности ваших заметок."
 
 #: src/typeDraft.ts
-msgid "The target type '{target}' is not installed in this collection."
-msgstr "Целевой тип '{target}' не установлен в этой коллекции."
+msgid "The target type ''{target}'' is not installed in this collection."
+msgstr "Целевой тип ''{target}'' не установлен в этой коллекции."
 
 #: src/workspace/syncPane.ts
 msgid "The text was changed on two devices. mdbase kept one version."
@@ -4023,8 +4023,8 @@ msgid "Type file not found: {path}"
 msgstr "Файл типа не найден: {path}"
 
 #: src/typeModel.ts
-msgid "Type name '{name}' is reserved."
-msgstr "Имя типа '{name}' зарезервировано."
+msgid "Type name ''{name}'' is reserved."
+msgstr "Имя типа ''{name}'' зарезервировано."
 
 #: main.ts
 #: src/typeModel.ts
@@ -4168,12 +4168,12 @@ msgid "Update the type's identity and display metadata."
 msgstr "Обновить идентификатор и метаданные отображения типа."
 
 #: src/typeDraft.ts
-msgid "Update validation or documentation for '{name}'."
-msgstr "Обновить проверку или документацию для '{name}'."
+msgid "Update validation or documentation for ''{name}''."
+msgstr "Обновить проверку или документацию для ''{name}''."
 
 #: main.ts
-msgid "Updated '{field}' in {fileName}"
-msgstr "Обновлено поле '{field}' в {fileName}"
+msgid "Updated ''{field}'' in {fileName}"
+msgstr "Обновлено поле ''{field}'' в {fileName}"
 
 #: src/sync/words.ts
 msgid "Updating"

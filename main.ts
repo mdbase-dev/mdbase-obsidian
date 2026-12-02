@@ -514,7 +514,7 @@ export default class MdbasePlugin extends Plugin {
     });
     const field = issue.field ?? t`field`;
     const fileName = file.basename;
-    new Notice(changed ? t`Updated '${field}' in ${fileName}` : t`The field changed or no safe quick fix is available. Revalidate the note.`);
+    new Notice(changed ? t`Updated ''${field}'' in ${fileName}` : t`The field changed or no safe quick fix is available. Revalidate the note.`);
     await this.validateFileAndStore(file, "manual");
   }
 
@@ -1147,7 +1147,7 @@ export default class MdbasePlugin extends Plugin {
         const errorMessage = error instanceof Error ? error.message : String(error);
         const recoveryMessage = rollbackError instanceof Error ? rollbackError.message : String(rollbackError);
         throw new Error(
-          t`Saving the type failed and automatic recovery also failed. Review '${originalPath}' and '${targetPath}'. ${errorMessage}; recovery: ${recoveryMessage}`,
+          t`Saving the type failed and automatic recovery also failed. Review ''${originalPath}'' and ''${targetPath}''. ${errorMessage}; recovery: ${recoveryMessage}`,
         );
       }
       throw error;

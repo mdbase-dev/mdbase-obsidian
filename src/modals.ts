@@ -241,7 +241,7 @@ export class BulkFixConfirmationModal extends Modal {
       this.titleEl.setText(t`${label} in ${plural(noteCount, { one: "# note", other: "# notes" })}?`);
       this.contentEl.createEl("p", {
         text: field
-          ? t`Only the '${field}' frontmatter field changes in each note. Notes that changed since validation are skipped.`
+          ? t`Only the ''${field}'' frontmatter field changes in each note. Notes that changed since validation are skipped.`
           : t`Only the affected frontmatter field changes in each note. Notes that changed since validation are skipped.`,
       });
       const list = this.contentEl.createEl("ul", { cls: "mdbase-confirm-change-list" });
