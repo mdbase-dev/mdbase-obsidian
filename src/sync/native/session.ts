@@ -42,7 +42,7 @@ export async function onPhase(sync: NativeSync, phase: NativePhase) {
   // A pass in progress keeps its own progress text, but going offline or
   // coming back must still reach the UI; "Uploading 83 of 500" would
   // otherwise stay up for as long as the connection is down (QA2-1).
-  else if (sync.admitting && phase.sync?.state !== was.sync?.state) sync.setStatus(sync.statusText, sync.statusKind);
+  else if (sync.admitting && (phase.sync?.state !== was.sync?.state || syncOffline(phase.sync) !== syncOffline(was.sync))) sync.setStatus(sync.statusText, sync.statusKind);
   // Names/documents never belong in this log.
   sync.log(`phase ${phase.kind}${phase.problem ? ` ${phase.problem.code ?? ""} ${phase.problem.reason ?? ""}` : ""}${phase.sync ? ` sync=${phase.sync.state} pending=${phase.sync.pending}` : ""}`);
   // A wrong password is shown beside the form; it doesn't stop sync.
