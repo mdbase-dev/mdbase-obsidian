@@ -4,7 +4,7 @@ import { Notice, Setting, setIcon } from "obsidian";
 import type { HeldFile, HoldChoice, SyncKind, SyncSnapshot } from "../sync/controller";
 import type { DirectFailure, MergePrompt, SyncTotals } from "../sync/native/plugin";
 import type { ActivityEntry, ActivityKind, CollectionInclusion } from "../sync/native/device";
-import { CHOOSE_AGAIN_HINT, errorText, holdReasonText, modeName, readyText, summarize, syncOffline, unlockProblemText, type ReadySync } from "../sync/words";
+import { CHOOSE_AGAIN_HINT, errorText, holdReasonText, modeName, readySummary, summarize, unlockProblemText, type ReadySync } from "../sync/words";
 import { renderStatus, type WorkspaceContext } from "./shared";
 
 export const DOWNLOAD_URL = "https://mdbase.dev/downloads";
@@ -169,7 +169,7 @@ export class SyncPane {
         this.renderSyncNow(root, () => native.enqueue(async () => {
           const complete = await native.reconcileAll(false, undefined, true);
           const sync = this.s.direct?.phase.sync;
-          if (!complete || syncOffline(sync) || sync?.pending) return false;
+          if (!complete || readySummary(sync).tone !== "ok") return;
           return native.call("checkReachability").catch(() => false);
         }));
         this.renderDirectFailures(root, s.direct.failures ?? []);
@@ -322,7 +322,7 @@ export class SyncPane {
         const done = (direct?.activity ?? []).filter((e) => e.at >= started);
         const failed = direct?.failures?.length ?? 0;
         this.syncingNow = false;
-        this.syncNowResult = syncNowSummary(done, failed, failedBefore, direct?.phase.kind === "ready" && direct.statusKind !== "problem", reachable === true, direct?.phase.sync);
+        this.syncNowResult = syncNowSummary(done, failed, failedBefore, direct?.phase.kind === "ready" && direct.statusKind !== "problem", typeof reachable === "boolean" ? reachable : undefined, direct?.phase.sync);
         this.ctx.render();
       });
     };
@@ -542,7 +542,6 @@ export class SyncPane {
   private renderDirectFailures(root: HTMLElement, failures: DirectFailure[]): void {
     if (!failures.length) return;
     const native = this.ctx.host.syncController.native;
-    // The heading already counts them and says everything else is in sync.
     const section = this.group(root, t`Not synced`);
     section.createEl("p", { cls: "mdbase-muted", text: t`These stay as they are on this device until they're fixed. Sync tries them again when they change.` });
     const list = section.createDiv({ cls: "mdbase-hold-list" });
@@ -852,7 +851,7 @@ export function collectionLimits(inclusion: CollectionInclusion | null): string 
 }
 
 /** What a Sync now press did, in one line. */
-export function syncNowSummary(done: ActivityEntry[], failed: number, failedBefore: number, healthy: boolean, reachable: boolean, sync?: ReadySync): { at: number; text: string; tone: "ok" | "attention" } {
+export function syncNowSummary(done: ActivityEntry[], failed: number, failedBefore: number, healthy: boolean, reachable: boolean | undefined, sync?: ReadySync): { at: number; text: string; tone: "ok" | "attention" } {
   const at = Date.now();
   if (!healthy) return { at, text: t`Sync stopped. See above`, tone: "attention" };
   const n = (kinds: ActivityKind[]) => done.filter((e) => kinds.includes(e.kind)).length;
@@ -870,7 +869,9 @@ export function syncNowSummary(done: ActivityEntry[], failed: number, failedBefo
   ].filter(Boolean);
   const problems = failed ? plural(failed, { one: "# file couldn't sync", other: "# files couldn't sync" }) : "";
   if (!parts.length && !problems) {
-    if (syncOffline(sync) || sync?.pending) return { at, text: readyText(sync), tone: "attention" };
+    const status = readySummary(sync);
+    if (status.tone !== "ok") return { at, text: status.detail, tone: "attention" };
+    if (reachable === undefined) return { at, text: t`Waiting to confirm`, tone: "attention" };
     if (!reachable) return { at, text: t`Offline`, tone: "attention" };
     return { at, text: t`Already up to date`, tone: "ok" };
   }
