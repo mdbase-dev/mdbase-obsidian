@@ -8,6 +8,15 @@ import { describeFailure } from "../src/sync/native/failures";
 import { differingLines, nameFromLink, syncNowSummary } from "../src/workspace/syncPane";
 import type { ActivityKind } from "../src/sync/native/device";
 
+test("the lazy daemon link exposes the three functions used from the packaged SDK", async () => {
+  const link = await import("../src/sync/daemonSdk");
+  const sdk = await import("@mdbase-dev/sdk/thin-client");
+  assert.deepEqual(Object.keys(link).sort(), ["connect", "loadOrCreateClientKey", "localLinkConnector"]);
+  assert.equal(link.connect, sdk.connect);
+  assert.equal(link.loadOrCreateClientKey, sdk.loadOrCreateClientKey);
+  assert.equal(link.localLinkConnector, sdk.localLinkConnector);
+});
+
 const ID = "0b6f1c1e-6f77-4a4b-9a57-7f2a1d1f0c11";
 
 function collection(overrides: Partial<CollectionStatus> = {}): CollectionStatus {
