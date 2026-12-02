@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { linguiMacros } from "../../scripts/lingui-macros.mjs";
+import { encodeZ85 } from "../../src/sync/native/z85.mjs";
 import { gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { validateAppManifest } from "@mdbase-dev/sdk/manifest";
@@ -12,7 +13,7 @@ const assets = Object.fromEntries(Object.entries({
   "/sdk/application/worker.js": "self.onmessage = () => {}; // import.meta.url stays unchanged",
   "/sdk/application/sdk.js": "export const sdk = true;",
   "/sdk/native/runtime.wasm": "runtime",
-}).map(([file, text]) => [file, gzipSync(text).toString("base64")]));
+}).map(([file, text]) => [file, encodeZ85(gzipSync(text))]));
 let nodeLoads = 0;
 globalThis.window = { setTimeout, clearTimeout, setInterval, clearInterval, location: { origin: "http://localhost" }, require() { nodeLoads++; throw new Error("Mobile has no Node"); } };
 const result = await build({
@@ -156,8 +157,8 @@ test("iOS vaultLocation normalizes volatile app container UUIDs across app updat
 });
 test("gzip assets decode exactly and corrupt input is refused", async () => {
   const bytes = Uint8Array.from({ length: 256 }, (_, index) => index);
-  assert.deepEqual(await decodeAsset(gzipSync(bytes).toString("base64")), bytes);
-  await assert.rejects(decodeAsset("bad gzip"));
+  assert.deepEqual(await decodeAsset("/test", encodeZ85(gzipSync(bytes))), bytes);
+  await assert.rejects(decodeAsset("/test", encodeZ85(encode("bad gzip"))));
 });
 test("adapter IO hashes exact bytes, discovers unindexed files, and refuses traversal", async t => {
   const { adapter, host, native } = fixture(t);

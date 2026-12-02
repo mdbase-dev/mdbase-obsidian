@@ -265,14 +265,16 @@ collections are not offered and nothing else changes.
 
 `npm run build` builds against the vendored production SDK. The native asset
 packer refuses an SDK that is not packaged for the environment being built, and
-checks every embedded SDK asset against the SDK's own pins. The SDK pins the
+checks the native WASM files and SQLite initializer against the SDK's pins. The SDK pins the
 official OPFS proxy but never loads it, and the published package leaves it out;
 the packer embeds it only when the supplied package has it.
 
-One gzip/base64 asset tree is embedded in `main.js` for both hosts: Android's
-`DecompressionStream` has no brotli decoder. Desktop uses Node gunzip; mobile
-extracts the tree into the plugin's private `sync-engine/` directory, excluded
-from mirrored paths. This avoids shipping duplicate gzip and brotli trees.
+Both hosts read the same Z85-encoded gzip assets from `main.js`. Each entry
+records its compressed byte length so the decoder can discard the final word's
+zero padding. Desktop uses Node gunzip and caches the result in memory. Mobile
+uses `DecompressionStream` and writes the extracted files into the plugin's
+private `sync-engine/` directory on each open. Sync excludes this directory
+from mirrored paths.
 The normal 5 MiB raw/gzip mobile budget remains unchanged.
 
 To build against an authenticated LAB or staging SDK package:
