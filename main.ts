@@ -132,11 +132,18 @@ export default class MdbasePlugin extends Plugin {
   private readonly dirtyRecordPaths = new Set<string>();
   private schemaCache: LoadedSchema | null = null;
   private schemaLoadPromise: Promise<LoadedSchema | null> | null = null;
+  // Every types and contracts folder a loaded config has named. Unlike
+  // schemaCache, invalidation keeps these, so a file arriving in a configured
+  // folder such as `_mdbase/types` while a reload runs still fences that reload.
+  private readonly schemaFolders = new Set<string>(["_types", "_contracts"]);
   // Obsidian commonly persists the final editor buffer about 1.3 seconds after
   // typing stops. Wait beyond that write so the edit burst and final autosave
   // produce one validation/schema refresh against the latest saved content.
   private readonly saveValidationDebounceMs = 2_000;
   private readonly schemaRefreshDebounceMs = 2_000;
+  // Sync and pack installs write several schema files within a few
+  // milliseconds. Invalidate on each, but refresh views once for the burst.
+  private readonly schemaViewRefreshDelayMs = 50;
   private readonly saveValidations = new KeyedTrailingDebouncer<string, TFile>(
     this.saveValidationDebounceMs,
     async (file, isCurrent) => {
@@ -153,6 +160,10 @@ export default class MdbasePlugin extends Plugin {
       this.invalidateSchemaCache();
       this.refreshWorkspaceViews();
     },
+  );
+  private readonly schemaViewRefreshes = new KeyedTrailingDebouncer<"views", undefined>(
+    this.schemaViewRefreshDelayMs,
+    () => this.refreshWorkspaceViews(),
   );
   private readonly interopBridge: ObsidianInteropBridge;
 
@@ -306,6 +317,7 @@ export default class MdbasePlugin extends Plugin {
     this.app.workspace.getLeavesOfType(MDBASE_WORKSPACE_VIEW).forEach((leaf) => leaf.detach());
     this.saveValidations.clear();
     this.schemaRefreshes.clear();
+    this.schemaViewRefreshes.clear();
   }
 
   async loadSettings(): Promise<void> {
@@ -811,24 +823,23 @@ export default class MdbasePlugin extends Plugin {
   private refreshSchemaNow(): void {
     this.schemaRefreshes.cancel("schema");
     this.invalidateSchemaCache();
-    this.refreshWorkspaceViews();
+    this.schemaViewRefreshes.schedule("views", undefined);
   }
 
   private isSchemaRelevantPath(path: string): boolean {
     const normalized = normalizePath(path);
     if (normalized === "mdbase.yaml") return true;
 
-    const possibleFolders = new Set<string>(["_types", "_contracts"]);
-    if (this.schemaCache) {
-      possibleFolders.add(normalizePath(this.schemaCache.config.settings.types_folder));
-      possibleFolders.add(normalizePath(this.schemaCache.config.settings.contracts_folder ?? "_contracts"));
-    }
-
-    for (const folder of possibleFolders) {
+    for (const folder of this.schemaFolders) {
       if (normalized === folder || normalized.startsWith(`${folder}/`)) return true;
     }
 
     return false;
+  }
+
+  private rememberSchemaFolders(config: MdbaseConfig): void {
+    this.schemaFolders.add(normalizePath(config.settings.types_folder));
+    this.schemaFolders.add(normalizePath(config.settings.contracts_folder ?? "_contracts"));
   }
 
   invalidateSchemaCache(): void {
@@ -850,6 +861,9 @@ export default class MdbasePlugin extends Plugin {
     const loading: Promise<LoadedSchema | null> = Promise.resolve().then(async () => {
       try {
         const config = await loadMdbaseConfig(this.app.vault);
+        // Record the folders before listing their files: a file created after
+        // this point invalidates this load, and one created before it is listed.
+        if (config) this.rememberSchemaFolders(config);
         const loaded = config ? {
           config,
           types: await loadTypeDefinitions(this.app.vault, config),
