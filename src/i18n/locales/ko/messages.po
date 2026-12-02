@@ -1080,6 +1080,7 @@ msgstr "동기화 확인 중"
 #: src/sync/native/pass.ts
 #: src/sync/native/plugin.ts
 #: src/sync/native/session.ts
+#: src/sync/words.ts
 msgid "Checking your files"
 msgstr "파일 확인 중"
 
@@ -3009,6 +3010,10 @@ msgstr "미리 만든 타입"
 msgid "Received"
 msgstr "받음"
 
+#: src/sync/words.ts
+msgid "Reconnecting"
+msgstr "다시 연결 중"
+
 #: src/workspace/types/setup.ts
 msgid "Record files rewritten"
 msgstr "레코드 파일 다시 쓰기 완료"
@@ -3163,6 +3168,10 @@ msgstr "일치하는 노트를 미리 보려면 타입을 저장하세요."
 #: src/workspace/typesPane.ts
 msgid "Saved {savedPath}."
 msgstr "{savedPath}을(를) 저장했습니다."
+
+#: src/sync/words.ts
+msgid "Saved on this device"
+msgstr "이 기기에 저장됨"
 
 #: main.ts
 msgid "Saving the type failed and automatic recovery also failed. Review '{originalPath}' and '{targetPath}'. {errorMessage}; recovery: {recoveryMessage}"
@@ -3477,6 +3486,7 @@ msgid "Sync needs attention"
 msgstr "동기화 확인 필요"
 
 #: src/sync/native/session.ts
+#: src/sync/words.ts
 msgid "Sync needs attention. Your files are kept on this device."
 msgstr "동기화 확인이 필요합니다. 파일은 이 기기에 보관됩니다."
 
@@ -4287,6 +4297,7 @@ msgid "Waiting for your choice"
 msgstr "선택 대기 중"
 
 #: src/sync/native/failures.ts
+#: src/workspace/syncPane.ts
 msgid "Waiting to confirm"
 msgstr "확인 대기 중"
 

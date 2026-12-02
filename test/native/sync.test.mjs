@@ -302,6 +302,29 @@ test("crash after conflict publication reuses the journaled copy", async t => {
   const copies = (await f.native.localPaths()).filter(p => p.includes("(conflict "));
   assert.equal(copies.length, 1); assert.equal(f.read(copies[0]), "offline edit"); assert.equal(f.read("note.md"), "remote edit");
 });
+test("one recovery pass preserves the local edit when the remote conflict copy changed during a restart", async t => {
+  const f = fixture(t);
+  f.baseline();
+  f.put("note.md", "offline edit");
+  f.putRemote("note.md", "remote edit", "r2");
+  const pull = f.native.pull.bind(f.native);
+  f.native.pull = async () => { throw new Error("interrupted before applying the remote winner"); };
+  assert.equal(await f.native.reconcileAll(), false);
+  f.native.data = await f.native.readData();
+  const old = Object.values(f.native.data.conflictCopies)[0].copy;
+  const id = f.remote.get(old).id;
+  assert.equal(f.native.data.paths[old].id, id, "the old copy was confirmed before the restart");
+  f.putRemote(old, "another device's edit", "r3", id);
+  f.native.pull = pull;
+  assert.equal(await f.native.reconcileAll(), true);
+  assert.equal(f.read("note.md"), "remote edit");
+  assert.equal(f.remote.get(old).document, "another device's edit");
+  const preserved = [...f.remote.values()].filter(r => r.document === "offline edit");
+  assert.equal(preserved.length, 1);
+  assert.notEqual(preserved[0].path, old);
+  assert.equal(f.read(preserved[0].path), "offline edit");
+});
+
 test("handover removes only its own marker after reconcile, drain and stop", async t => {
   const f = fixture(t), order = []; f.native.data.collectionId = "collection";
   f.native.data.markerSince = 1; await f.native.writeMarker();

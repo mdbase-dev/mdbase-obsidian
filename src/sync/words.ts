@@ -145,15 +145,28 @@ export function syncOffline(sync: ReadySync | null | undefined): boolean {
   return sync?.connection === "offline" || sync?.health === "unreachable";
 }
 
-/** The ready state in words. */
+/** The SDK classifies the replica; these words are shared by the vault's status surfaces. */
+export function readySummary(sync: ReadySync | null | undefined): Pick<SyncSummary, "label" | "detail" | "tone"> {
+  if (!sync) return { label: t`Syncing`, detail: t`Checking your files`, tone: "busy" };
+  const pending = sync.pending;
+  if (sync.state === "attention") return { label: t`Sync needs attention`, detail: t`Sync needs attention. Your files are kept on this device.`, tone: "attention" };
+  if (syncOffline(sync)) return {
+    label: t`Offline`, tone: "attention", detail: pending
+      ? t`Offline. Changes are saved here and sync when the connection returns. ${plural(pending, { one: "# change", other: "# changes" })} waiting to send.`
+      : t`Offline. Changes are saved here and sync when the connection returns.`,
+  };
+  if (sync.state === "catching_up") return { label: t`Syncing`, detail: sync.installing ? t`Downloading the collection.` : t`Getting the latest changes from your other devices.`, tone: "busy" };
+  const busy = sync.health === "server_busy" || sync.health === "rate_limited";
+  if (pending) return {
+    label: sync.state === "saved_on_device" ? t`Saved on this device` : t`Syncing`, tone: "busy",
+    detail: busy ? t`mdbase is busy. Sync carries on shortly.` : t`${plural(pending, { one: "# change", other: "# changes" })} waiting to send.`,
+  };
+  if (sync.connection === "reconnecting") return { label: t`Reconnecting`, detail: busy ? t`mdbase is busy. Sync carries on shortly.` : t`Connecting to mdbase.`, tone: "busy" };
+  return { label: t`Synced`, detail: t`Everything is up to date.`, tone: "ok" };
+}
+
 export function readyText(sync: ReadySync | null | undefined): string {
-  const pending = sync?.pending ?? 0;
-  if (syncOffline(sync)) return pending
-    ? t`Offline. Changes are saved here and sync when the connection returns. ${plural(pending, { one: "# change", other: "# changes" })} waiting to send.`
-    : t`Offline. Changes are saved here and sync when the connection returns.`;
-  if (sync?.state === "catching_up") return sync.installing ? t`Downloading the collection.` : t`Getting the latest changes from your other devices.`;
-  if (sync?.health === "server_busy" || sync?.health === "rate_limited") return t`mdbase is busy. Sync carries on shortly.`;
-  return pending ? t`${plural(pending, { one: "# change", other: "# changes" })} waiting to send.` : t`Everything is up to date.`;
+  return readySummary(sync).detail;
 }
 
 export function summarize(s: SyncSnapshot): SyncSummary {
@@ -198,18 +211,19 @@ export function summarize(s: SyncSnapshot): SyncSummary {
         ? { label: t`Unlocking`, detail: text, tone: "busy", syncing: true }
         : { label: t`Locked`, detail: text, tone: "attention", syncing: true };
     }
-    const failed = s.direct.failures?.length ?? 0;
-    if (ready && !problem && failed) {
-      return { label: t`${plural(failed, { one: "# file", other: "# files" })} not synced`, detail: t`Everything else is in sync.`, tone: "attention", syncing: true };
-    }
-    // Offline outranks progress text: an upload that can't reach mdbase isn't
-    // progressing, and the offline notice alone disappears (QA-3).
-    const offline = ready && !problem && syncOffline(phase.sync);
-    if (offline) return { label: t`Offline`, detail: readyText(phase.sync), tone: "attention", syncing: true };
     const checking = s.direct.statusKind === "busy";
-    const label = problem ? t`Sync needs attention` : checking ? t`Syncing` : ready ? (syncOffline(phase.sync) ? t`Offline` : phase.sync?.pending ? t`Syncing` : t`Synced`) : phase.kind === "signed_out" ? t`Sync off` : phase.kind === "choosing" ? t`Choose collection` : phase.kind === "authorizing" ? t`Finish sign-in` : t`Starting sync`;
-    const detail = ready && !problem && !checking ? readyText(phase.sync) : text;
-    return { label, detail, tone: problem ? "problem" : checking ? "busy" : ready ? "ok" : "quiet", syncing: ready || problem };
+    if (ready && !problem) {
+      const status = readySummary(phase.sync);
+      const failed = s.direct.failures?.length ?? 0;
+      if (failed) return {
+        label: t`${plural(failed, { one: "# file", other: "# files" })} not synced`, tone: "attention", syncing: true,
+        detail: checking && status.tone !== "attention" ? text : status.tone === "ok" ? t`Everything else is in sync.` : status.detail,
+      };
+      if (checking && status.tone !== "attention") return { label: t`Syncing`, detail: text, tone: "busy", syncing: true };
+      return { ...status, syncing: true };
+    }
+    const label = problem ? t`Sync needs attention` : checking ? t`Syncing` : phase.kind === "signed_out" ? t`Sync off` : phase.kind === "choosing" ? t`Choose collection` : t`Starting sync`;
+    return { label, detail: text, tone: problem ? "problem" : checking ? "busy" : "quiet", syncing: problem };
   }
   if (s.daemon === "checking") return off(t`Checking sync`, t`Checking mdbase on this computer.`);
   if (s.daemon === "daemon_status_unknown") return { label: t`Sync status unavailable`, detail: t`This vault is configured to sync through the mdbase daemon. Obsidian cannot read its current status. Check with mdbase status.`, tone: "attention", syncing: true };

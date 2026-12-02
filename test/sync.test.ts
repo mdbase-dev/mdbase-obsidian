@@ -162,7 +162,7 @@ test("comparisons show only the lines that differ, with one line around them", (
 
 test("Sync now says what the press did", () => {
   const e = (kind: ActivityKind) => ({ at: 1, kind, path: "a.md" });
-  assert.equal(syncNowSummary([], 0, 0, true, true).text, "Already up to date");
+  assert.equal(syncNowSummary([], 0, 0, true, true, { state: "saved", connection: "online", health: null, pending: 0 }).text, "Already up to date");
   const r = syncNowSummary([e("uploaded"), e("uploaded"), e("downloaded")], 0, 0, true, true);
   assert.equal(r.text, "2 files sent, 1 file received");
   assert.equal(r.tone, "ok");

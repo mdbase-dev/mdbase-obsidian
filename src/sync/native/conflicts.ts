@@ -49,7 +49,7 @@ export async function preserveConflict(sync: NativeSync, p: string, l: LocalFile
   if (mutationId)
     (sync.data.handledRejections ??= {})[mutationId] = { path: p, hash: l.hash, kind, copy };
   await sync.persist(); // before local IO and remote publication, not only CAS rejections
-  await sync.put(copy, l.bytes, local?.hash === l.hash ? l.hash : undefined);
+  await sync.put(copy, l.bytes, copy === prior?.copy ? local?.hash : undefined);
   if (remote && remote.confirmed !== true)
     throw Object.assign(new Error("Conflict copy awaiting confirmation; local state retained"), { code: "outcome_unknown" });
   // A crash after confirmation but before replacing the original must not

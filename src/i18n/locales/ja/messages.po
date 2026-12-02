@@ -1080,6 +1080,7 @@ msgstr "同期を確認中"
 #: src/sync/native/pass.ts
 #: src/sync/native/plugin.ts
 #: src/sync/native/session.ts
+#: src/sync/words.ts
 msgid "Checking your files"
 msgstr "ファイルを確認中"
 
@@ -3009,6 +3010,10 @@ msgstr "用意されたタイプ"
 msgid "Received"
 msgstr "受信済み"
 
+#: src/sync/words.ts
+msgid "Reconnecting"
+msgstr "再接続中"
+
 #: src/workspace/types/setup.ts
 msgid "Record files rewritten"
 msgstr "書き換えられたレコードファイル"
@@ -3163,6 +3168,10 @@ msgstr "一致するノートをプレビューするには、タイプを保存
 #: src/workspace/typesPane.ts
 msgid "Saved {savedPath}."
 msgstr "{savedPath}を保存しました。"
+
+#: src/sync/words.ts
+msgid "Saved on this device"
+msgstr "この端末に保存済み"
 
 #: main.ts
 msgid "Saving the type failed and automatic recovery also failed. Review '{originalPath}' and '{targetPath}'. {errorMessage}; recovery: {recoveryMessage}"
@@ -3477,6 +3486,7 @@ msgid "Sync needs attention"
 msgstr "同期に対応が必要です"
 
 #: src/sync/native/session.ts
+#: src/sync/words.ts
 msgid "Sync needs attention. Your files are kept on this device."
 msgstr "同期に対応が必要です。ファイルはこのデバイスに保持されています。"
 
@@ -4287,6 +4297,7 @@ msgid "Waiting for your choice"
 msgstr "選択待ち"
 
 #: src/sync/native/failures.ts
+#: src/workspace/syncPane.ts
 msgid "Waiting to confirm"
 msgstr "確認待ち"
 
