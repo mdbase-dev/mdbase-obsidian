@@ -1080,6 +1080,7 @@ msgstr "Verificando sincronização"
 #: src/sync/native/pass.ts
 #: src/sync/native/plugin.ts
 #: src/sync/native/session.ts
+#: src/sync/words.ts
 msgid "Checking your files"
 msgstr "Verificando seus arquivos"
 
@@ -3009,6 +3010,10 @@ msgstr "Tipos prontos"
 msgid "Received"
 msgstr "Recebido"
 
+#: src/sync/words.ts
+msgid "Reconnecting"
+msgstr "A restabelecer a ligação"
+
 #: src/workspace/types/setup.ts
 msgid "Record files rewritten"
 msgstr "Arquivos de registros regravados"
@@ -3163,6 +3168,10 @@ msgstr "Salve o tipo para visualizar as notas correspondentes."
 #: src/workspace/typesPane.ts
 msgid "Saved {savedPath}."
 msgstr "Salvo em {savedPath}."
+
+#: src/sync/words.ts
+msgid "Saved on this device"
+msgstr "Guardado neste dispositivo"
 
 #: main.ts
 msgid "Saving the type failed and automatic recovery also failed. Review '{originalPath}' and '{targetPath}'. {errorMessage}; recovery: {recoveryMessage}"
@@ -3477,6 +3486,7 @@ msgid "Sync needs attention"
 msgstr "A sincronização precisa de atenção"
 
 #: src/sync/native/session.ts
+#: src/sync/words.ts
 msgid "Sync needs attention. Your files are kept on this device."
 msgstr "A sincronização precisa de atenção. Seus arquivos são mantidos neste dispositivo."
 
@@ -4287,6 +4297,7 @@ msgid "Waiting for your choice"
 msgstr "Aguardando sua escolha"
 
 #: src/sync/native/failures.ts
+#: src/workspace/syncPane.ts
 msgid "Waiting to confirm"
 msgstr "Aguardando confirmação"
 

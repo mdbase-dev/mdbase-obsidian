@@ -1947,6 +1947,39 @@ test("Sync now reports edits waiting offline until a later press confirms the qu
   }
 });
 
+test("the Sync heading and an idle Sync now press reflect the replica's reported state", async t => {
+  const f = directFixture({ kind: "ready" }, "Synced");
+  t.after(() => f.dom.window.close());
+  const probes: string[] = [];
+  let complete = true;
+  Object.assign((f.sync.controller as unknown as { native: object }).native, {
+    enqueue: async (work: () => Promise<unknown>) => work(),
+    reconcileAll: async () => complete,
+    call: async (method: string) => { probes.push(method); return true; },
+  });
+  for (const [state, connection, pending, label, result] of [
+    ["attention", "online", 0, "Sync needs attention", /needs attention/i],
+    ["catching_up", "online", 0, "Syncing", /latest changes/],
+    ["reconnecting", "reconnecting", 0, "Reconnecting", /connecting/i],
+    ["saved_on_device", "reconnecting", 2, "Saved on this device", /2 changes waiting to send/],
+    ["saved", "online", 0, "Synced", /Already up to date/],
+  ] as const) {
+    f.sync.set({ direct: { text: "", phase: { kind: "ready", sync: {
+      state, connection, pending, health: null,
+    } } } as SyncSnapshot["direct"] });
+    f.state.render();
+    assert.equal(f.root.querySelector(".mdbase-sync-heading-text h2")?.textContent, label, state);
+    button(f.root, "Sync now").click();
+    await tick();
+    assert.match(f.root.querySelector(".mdbase-sync-now-result")?.textContent ?? "", result, state);
+  }
+  complete = false;
+  button(f.root, "Sync now").click();
+  await tick();
+  assert.match(f.root.querySelector(".mdbase-sync-now-result")?.textContent ?? "", /Waiting to confirm/);
+  assert.deepEqual(probes, ["checkReachability"]);
+});
+
 test("Sync now checks reachability when an empty replica still reports online after a disconnect", async t => {
   const f = directFixture({ kind: "ready", sync: { state: "saved", connection: "online", health: null, pending: 0 } }, "Synced");
   t.after(() => f.dom.window.close());
