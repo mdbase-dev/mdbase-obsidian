@@ -465,7 +465,7 @@ function migrateType(path: string, sourceVersion: string, frontmatter: Dict): {
       path,
       code: "display_field_missing",
       message: `The display field '${frontmatter.display_name_key}' is not declared, so collection.display was omitted.`,
-      displayMessage: t`The display field '${displayField}' is not declared, so collection.display was omitted.`,
+      displayMessage: t`The display field ''${displayField}'' is not declared, so collection.display was omitted.`,
       severity: "warning",
     });
   }

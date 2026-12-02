@@ -980,8 +980,8 @@ msgid "Catalog unavailable ({status}). Your vault is unchanged. Try again when o
 msgstr "カタログを利用できません（{status}）。保管庫は変更されていません。オンラインになってからもう一度お試しください。"
 
 #: src/typeDraft.ts
-msgid "Change '{name}' from {previousType} to {nextType}."
-msgstr "「'{name}'」を{previousType}から{nextType}に変更します。"
+msgid "Change ''{name}'' from {previousType} to {nextType}."
+msgstr "「{name}」を{previousType}から{nextType}に変更します。"
 
 #: src/typeDraft.ts
 msgid "Change the suggested path for new records."
@@ -1308,8 +1308,8 @@ msgid "Create note from type"
 msgstr "タイプからノートを作成"
 
 #: src/typeDraft.ts
-msgid "Create the type '{typeName}'."
-msgstr "タイプ「'{typeName}'」を作成します。"
+msgid "Create the type ''{typeName}''."
+msgstr "タイプ「{typeName}」を作成します。"
 
 #: src/workspace/types/typeList.ts
 msgid "Create type"
@@ -2067,8 +2067,8 @@ msgid "Locked"
 msgstr "ロック済み"
 
 #: src/typeDraft.ts
-msgid "Make '{name}' required. Existing records may become invalid."
-msgstr "「'{name}'」を必須にします。既存のレコードが無効になる可能性があります。"
+msgid "Make ''{name}'' required. Existing records may become invalid."
+msgstr "「{name}」を必須にします。既存のレコードが無効になる可能性があります。"
 
 #: src/settingsTab.ts
 #: src/workspace/syncPane.ts
@@ -2824,8 +2824,8 @@ msgid "On this device"
 msgstr "このデバイス上"
 
 #: src/modals.ts
-msgid "Only the '{field}' frontmatter field changes in each note. Notes that changed since validation are skipped."
-msgstr "各ノートのフロントマターフィールド「'{field}'」のみが変更されます。検証後に変更されたノートはスキップされます。"
+msgid "Only the ''{field}'' frontmatter field changes in each note. Notes that changed since validation are skipped."
+msgstr "各ノートのフロントマターフィールド「{field}」のみが変更されます。検証後に変更されたノートはスキップされます。"
 
 #: src/modals.ts
 msgid "Only the affected frontmatter field changes in each note. Notes that changed since validation are skipped."
@@ -3085,8 +3085,8 @@ msgid "Rename is waiting"
 msgstr "名前の変更は待機中です"
 
 #: src/typeDraft.ts
-msgid "Rename the type from '{oldName}' to '{newName}'. Existing type references may need review."
-msgstr "タイプの名前を「'{oldName}'」から「'{newName}'」に変更します。既存のタイプ参照の確認が必要になる場合があります。"
+msgid "Rename the type from ''{oldName}'' to ''{newName}''. Existing type references may need review."
+msgstr "タイプの名前を「{oldName}」から「{newName}」に変更します。既存のタイプ参照の確認が必要になる場合があります。"
 
 #: src/typeDraft.ts
 msgid "Reorder fields."
@@ -3174,8 +3174,8 @@ msgid "Saved on this device"
 msgstr "この端末に保存済み"
 
 #: main.ts
-msgid "Saving the type failed and automatic recovery also failed. Review '{originalPath}' and '{targetPath}'. {errorMessage}; recovery: {recoveryMessage}"
-msgstr "タイプの保存と自動復旧の両方に失敗しました。「'{originalPath}'」と「'{targetPath}'」を確認してください。{errorMessage}、復旧: {recoveryMessage}"
+msgid "Saving the type failed and automatic recovery also failed. Review ''{originalPath}'' and ''{targetPath}''. {errorMessage}; recovery: {recoveryMessage}"
+msgstr "タイプの保存と自動復旧の両方に失敗しました。「{originalPath}」と「{targetPath}」を確認してください。{errorMessage}、復旧: {recoveryMessage}"
 
 #: src/sync/controller.ts
 msgid "Saving your choice"
@@ -3643,16 +3643,16 @@ msgid "The default is not one of the allowed values."
 msgstr "デフォルト値が許可された値に含まれていません。"
 
 #: src/migration.ts
-msgid "The display field '{displayField}' is not declared, so collection.display was omitted."
-msgstr "表示フィールド「'{displayField}'」が定義されていないため、collection.displayは省略されました。"
+msgid "The display field ''{displayField}'' is not declared, so collection.display was omitted."
+msgstr "表示フィールド「{displayField}」が定義されていないため、collection.displayは省略されました。"
 
 #: src/typeDraft.ts
-msgid "The display field '{displayField}' is not declared."
-msgstr "表示フィールド「'{displayField}'」が定義されていません。"
+msgid "The display field ''{displayField}'' is not declared."
+msgstr "表示フィールド「{displayField}」が定義されていません。"
 
 #: src/typeDraft.ts
-msgid "The field '{name}' is declared more than once."
-msgstr "フィールド「'{name}'」が複数回定義されています。"
+msgid "The field ''{name}'' is declared more than once."
+msgstr "フィールド「{name}」が複数回定義されています。"
 
 #: main.ts
 msgid "The field changed or no safe quick fix is available. Revalidate the note."
@@ -3688,8 +3688,8 @@ msgid "The moved item's identity or kind doesn't match. Local files are unchange
 msgstr "移動した項目のIDまたは種類が一致しません。ローカルファイルは変更されていません。パスを確認してから、もう一度お試しください。"
 
 #: src/typeDraft.ts
-msgid "The nested field '{name}' is declared more than once."
-msgstr "ネストされたフィールド「'{name}'」が複数回定義されています。"
+msgid "The nested field ''{name}'' is declared more than once."
+msgstr "ネストされたフィールド「{name}」が複数回定義されています。"
 
 #: src/typeDraft.ts
 msgid "The pattern is not a valid regular expression: {reason}"
@@ -3712,8 +3712,8 @@ msgid "The synced history went backwards. mdbase stopped to keep your notes safe
 msgstr "同期履歴が巻き戻りました。mdbaseはノートを保護するために停止しました。"
 
 #: src/typeDraft.ts
-msgid "The target type '{target}' is not installed in this collection."
-msgstr "参照先タイプ「'{target}'」はこのコレクションにインストールされていません。"
+msgid "The target type ''{target}'' is not installed in this collection."
+msgstr "参照先タイプ「{target}」はこのコレクションにインストールされていません。"
 
 #: src/workspace/syncPane.ts
 msgid "The text was changed on two devices. mdbase kept one version."
@@ -4023,8 +4023,8 @@ msgid "Type file not found: {path}"
 msgstr "タイプファイルが見つかりません: {path}"
 
 #: src/typeModel.ts
-msgid "Type name '{name}' is reserved."
-msgstr "タイプ名「'{name}'」は予約されています。"
+msgid "Type name ''{name}'' is reserved."
+msgstr "タイプ名「{name}」は予約されています。"
 
 #: main.ts
 #: src/typeModel.ts
@@ -4168,12 +4168,12 @@ msgid "Update the type's identity and display metadata."
 msgstr "タイプのIDと表示メタデータを更新します。"
 
 #: src/typeDraft.ts
-msgid "Update validation or documentation for '{name}'."
-msgstr "「'{name}'」の検証またはドキュメントを更新します。"
+msgid "Update validation or documentation for ''{name}''."
+msgstr "「{name}」の検証またはドキュメントを更新します。"
 
 #: main.ts
-msgid "Updated '{field}' in {fileName}"
-msgstr "{fileName}の「'{field}'」を更新しました"
+msgid "Updated ''{field}'' in {fileName}"
+msgstr "{fileName}の「{field}」を更新しました"
 
 #: src/sync/words.ts
 msgid "Updating"
