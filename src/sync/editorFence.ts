@@ -4,7 +4,7 @@
  *
  * Obsidian saves the whole buffer about 2 s after the first unsaved keystroke,
  * so a file write landing in that window would be reverted. While a note is
- * open, mdbase sends the change here and it goes in as one minimal CodeMirror
+ * open for editing, mdbase sends the change here and it goes in as one minimal CodeMirror
  * transaction; Obsidian's own save then writes it. An edit is applied only to a
  * buffer whose content hashes to the change's base; if the person typed in the
  * meantime the answer is `buffer_changed` and mdbase holds or replans.
@@ -125,17 +125,13 @@ const isLow = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 export class EditorFence {
   constructor(private readonly workspace: WorkspaceLike, private readonly prefix: string) {}
 
-  private toVault(path: string): string {
-    return this.prefix ? `${this.prefix}/${path}` : path;
-  }
-
   private toCollection(path: string): string | null {
     if (!this.prefix) return path;
     return path.startsWith(`${this.prefix}/`) ? path.slice(this.prefix.length + 1) : null;
   }
 
-  private views(vaultPath?: string): MarkdownViewLike[] {
-    const out: MarkdownViewLike[] = [];
+  private viewsByPath(onlyPath?: string): Map<string, MarkdownViewLike[]> {
+    const out = new Map<string, MarkdownViewLike[]>();
     const recent = this.workspace.getMostRecentLeaf?.();
     const recency = (leaf: MarkdownLeafLike) => typeof leaf.activeTime === "number" && Number.isFinite(leaf.activeTime)
       ? leaf.activeTime : leaf === recent ? Infinity : 0;
@@ -143,7 +139,12 @@ export class EditorFence {
     const leaves = this.workspace.getLeavesOfType("markdown").slice().sort((a, b) => recency(b) - recency(a));
     for (const leaf of leaves) {
       const view = asView(leaf.view);
-      if (view && (vaultPath === undefined || view.file?.path === vaultPath)) out.push(view);
+      if (!view?.file) continue;
+      const path = this.toCollection(view.file.path);
+      if (path === null || (onlyPath !== undefined && path !== onlyPath)) continue;
+      const views = out.get(path);
+      if (views) views.push(view);
+      else out.set(path, [view]);
     }
     return out;
   }
@@ -157,31 +158,36 @@ export class EditorFence {
     return view.dirty !== false || view.saving !== false || view.getViewData() !== view.lastSavedData;
   }
 
-  /** Every open note in the collection with its dirty flag and buffer hash. */
-  report(): FenceEntry[] {
-    const out = new Map<string, FenceEntry>();
-    for (const view of this.views()) {
-      const path = view.file ? this.toCollection(view.file.path) : null;
-      if (path === null) continue;
-      const entry = out.get(path);
-      const dirty = this.dirty(view) || (entry?.dirty ?? false);
-      out.set(path, { path, dirty, buffer: entry?.buffer ?? hashText(view.getViewData()) });
-    }
-    return [...out.values()];
+  /** The views are in activation order. A source editor takes precedence over a reader. */
+  private answeringView(views: MarkdownViewLike[]): MarkdownViewLike {
+    return views.find(view => view.getMode() === "source") ?? views[0];
   }
 
-  /** Obsidian replays edits across splits. Only the most recent view answers. */
+  /** Every open note in the collection with its dirty flag and buffer hash. */
+  report(): FenceEntry[] {
+    return Array.from(this.viewsByPath(), ([path, views]) => ({
+      path,
+      dirty: views.some(view => this.dirty(view)),
+      buffer: hashText(this.answeringView(views).getViewData()),
+    }));
+  }
+
+  /** Obsidian replays an edit made through one source editor across the note's splits. */
   apply(request: FenceRequest): FenceOutcome {
-    const [view] = this.views(this.toVault(request.path));
-    if (!view) return { outcome: "not_open" };
+    const views = this.viewsByPath(request.path).get(request.path);
+    if (!views) return { outcome: "not_open" };
+    const view = this.answeringView(views);
     const before = view.getViewData();
     const hash = hashText(before);
     if (hash === request.expected) return { outcome: "applied" };
+    if (view.getMode() !== "source") {
+      // Clean Reading views reload from disk. A pending save could overwrite that write.
+      if (views.every(v => v.getMode() === "preview" && !this.dirty(v))) return { outcome: "not_open" };
+      throw new Error("The open note cannot accept a file write");
+    }
     if (hash !== request.base) return { outcome: "buffer_changed", buffer: before };
     const next = applyScalarEdits(before, request.edits);
     if (hashText(next) !== request.expected) return { outcome: "buffer_changed", buffer: before };
-    // In Reading view, editor is the hidden source editor, not the buffer Obsidian saves.
-    if (view.getMode() !== "source") throw new Error("The open note is in Reading view");
     const change = minimalChange(before, next);
     if (change) {
       view.editor.transaction({ changes: [{ from: view.editor.offsetToPos(change.from), to: view.editor.offsetToPos(change.to), text: change.text }] }, "mdbase.sync");

@@ -189,7 +189,7 @@ test("without activation times the fence uses the workspace's recent leaf or the
   assert.deepEqual(fence.report(), [{ path: "Plan.md", dirty: true, buffer: hashText("first") }]);
 });
 
-test("Reading view reports the text Obsidian saves and never edits the hidden source buffer", () => {
+test("a clean Reading view reports its visible text and releases the file unless it already shows the change", () => {
   const { view, transactions } = editorView("Plan.md", "hidden", "visible");
   view.getMode = () => "preview";
   view.getViewData = () => "visible";
@@ -198,9 +198,45 @@ test("Reading view reports the text Obsidian saves and never edits the hidden so
   assert.deepEqual(fence.report(), [{ path: "Plan.md", buffer: base, dirty: false }]);
   const request = { path: "Plan.md", base, edits: [[7, 7, "!"]] as [number, number, string][], expected: hashText("visible!") };
   assert.deepEqual(fence.apply({ ...request, expected: base }), { outcome: "applied" });
-  assert.deepEqual(fence.apply({ ...request, base: hashText("hidden") }), { outcome: "buffer_changed", buffer: "visible" });
-  assert.throws(() => fence.apply(request), /Reading view/);
+  assert.deepEqual(fence.apply(request), { outcome: "not_open" });
+  assert.deepEqual(fence.apply({ ...request, base: hashText("older") }), { outcome: "not_open" });
   assert.equal(transactions.length, 0);
+});
+
+test("Reading-only splits refuse a file write while any split is dirty or its save state is unknown", () => {
+  const recent = editorView("Plan.md", "visible");
+  const other = editorView("Plan.md", "older");
+  recent.view.getMode = other.view.getMode = () => "preview";
+  const fence = new EditorFence({ getLeavesOfType: () => [
+    { view: other.view, activeTime: 1 }, { view: recent.view, activeTime: 2 },
+  ] }, "");
+  const request = { path: "Plan.md", base: hashText("visible"), edits: [[7, 7, "!"]] as [number, number, string][], expected: hashText("visible!") };
+  other.view.dirty = true;
+  assert.deepEqual(fence.report(), [{ path: "Plan.md", dirty: true, buffer: request.base }]);
+  assert.throws(() => fence.apply(request));
+  assert.throws(() => fence.apply({ ...request, base: hashText("older") }));
+  other.view.dirty = false;
+  other.view.lastSavedData = null;
+  assert.throws(() => fence.apply(request));
+  other.view.lastSavedData = other.value();
+  assert.deepEqual(fence.apply(request), { outcome: "not_open" });
+});
+
+test("the most recent source-mode view answers even when the Reading view was active last", () => {
+  const source = editorView("Plan.md", "source");
+  const older = editorView("Plan.md", "older");
+  const reading = editorView("Plan.md", "preview");
+  reading.view.getMode = () => "preview";
+  const fence = new EditorFence({ getLeavesOfType: () => [
+    { view: reading.view, activeTime: 3 }, { view: older.view, activeTime: 1 }, { view: source.view, activeTime: 2 },
+  ] }, "");
+  const base = hashText("source");
+  assert.deepEqual(fence.report(), [{ path: "Plan.md", buffer: base, dirty: false }]);
+  assert.deepEqual(fence.apply({ path: "Plan.md", base, edits: [[6, 6, "!"]], expected: hashText("source!") }), { outcome: "applied" });
+  assert.equal(source.value(), "source!");
+  assert.equal(source.transactions.length, 1);
+  assert.equal(reading.transactions.length, 0);
+  assert.equal(older.transactions.length, 0);
 });
 
 test("an open view that cannot answer and invalid edits fail the callback", () => {
