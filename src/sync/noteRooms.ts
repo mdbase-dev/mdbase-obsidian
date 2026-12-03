@@ -95,22 +95,18 @@ export class NoteRooms {
     this.held = new Set(entries.map(e => e.path));
     this.viewsChanged();
     if (!admit || !entries.length || !supportsFileRooms(this.client)) return;
-    const { grant, status } = this.client.hello;
-    const mayEdit = grant.role !== "viewer" && grant.capabilities.includes("records.edit") &&
-      !status.incidents.some(i => i.kind === "read_only");
     const groups = this.fence.viewsByPath();
     for (const entry of entries) {
       const views = groups.get(entry.path);
       if (!views) continue;
       const view = this.fence.answeringView(views);
-      const cm = view.editor.cm;
-      const file = view.file;
+      const { file, editor: { cm } } = view;
       if (!file) continue;
       const existing = this.notes.get(file);
       // Only a read needs restarting. A pending join still has a fresh ID
       // read ahead of it, and an admitted room already owns its pane.
       if (existing && typeof existing.admission !== "symbol") continue;
-      if (!mayEdit || entry.dirty || !cm || view.getMode() !== "source" || this.fence.dirty(view)) {
+      if (!this.mayEdit() || entry.dirty || !cm || view.getMode() !== "source" || this.fence.dirty(view)) {
         if (existing) this.leave(existing);
         continue;
       }
@@ -118,6 +114,12 @@ export class NoteRooms {
       this.notes.set(file, note);
       void this.read(note, existing?.id ?? { path: entry.path });
     }
+  }
+
+  private mayEdit(): boolean {
+    const { grant } = this.client.hello;
+    return grant.role !== "viewer" && grant.capabilities.includes("records.edit") &&
+      !this.client.status.incidents.some(i => i.kind === "read_only");
   }
 
   private heldPath(file: File): string | null {
@@ -153,7 +155,7 @@ export class NoteRooms {
   private eligible(n: Note, record: RecordView): boolean {
     const ledger = this.client.ledger.getSnapshot();
     const views = this.fence.viewsByPath(record.path).get(record.path);
-    if (record.state.state !== "confirmed" || record.state.hold || record.state.unresolved ||
+    if (!this.mayEdit() || record.state.state !== "confirmed" || record.state.hold || record.state.unresolved ||
         !ledger.restored || ledger.pending.some(write => write.records.includes(record.id)) ||
         this.heldPath(n.file) !== record.path ||
         !this.showsNote(n) || n.cm.state.doc !== n.before ||
@@ -167,7 +169,7 @@ export class NoteRooms {
     const room = n.handle!;
     if (this.notes.get(n.file) !== n) return;
     if (!room.writer || this.heldPath(n.file) === null) { this.leave(n); return; }
-    if (n.bound?.active() && hasLiveText(room, n.bound.text)) return;
+    if (n.bound?.active()) return;
     if (n.bound) {
       n.bound.detach();
       if (n.off) this.client.presence.update(n.id!, { selection: null });
@@ -175,11 +177,8 @@ export class NoteRooms {
     }
     if (!this.showsNote(n) || n.cm.state.doc !== n.before) { this.leave(n); return; }
     if (room.status !== "live" || !room.text) return;
-    if (n.admission !== "admitted") {
-      if (!n.admission) void this.read(n, n.id!);
-      return;
-    }
-    this.bind(n);
+    if (n.admission === "admitted") this.bind(n);
+    else if (!n.admission) void this.read(n, n.id!);
   }
 
   // Read by path before joining, then by ID when live. Typing abandons the
@@ -207,6 +206,7 @@ export class NoteRooms {
       const presence = this.client.presence;
       void presence.join(n.id!, { selection: null }).catch(() => {});
       n.off = presence.subscribe(n.id!, peers => {
+        if (!this.showsNote(n)) return this.leave(n);
         n.peers = roomCursors(peers);
         if (n.bound?.active()) n.cm.dispatch({ effects: showRoomPeers.of(n.peers) });
       });
@@ -252,7 +252,7 @@ export class NoteRooms {
     };
     const extension = [binding, EditorView.updateListener.of(update => {
       if (!stopped && !cm.plugin(plugin)) this.leave(n);
-      else if (update.docChanged && shows()) n.before = update.state.doc;
+      else if (update.docChanged && shows()) n.before = cm.state.doc;
     }), EditorView.domEventHandlers({
       blur: () => publish(null),
       focus: () => publish(current),
@@ -261,7 +261,7 @@ export class NoteRooms {
     const ydoc = text.doc!;
     ydoc.on("beforeObserverCalls", guard);
     n.bound = {
-      text, active: () => !stopped && this.showsNote(n) && !!cm.plugin(plugin),
+      text, active: () => !stopped && hasLiveText(n.handle!, text) && this.showsNote(n) && !!cm.plugin(plugin),
       detach: () => {
         stopped = true;
         n.bound = undefined;
@@ -288,7 +288,7 @@ export class NoteRooms {
       const affected = changedFile && (n.file === changedFile || n.file.path.startsWith(changedFile.path + "/") ||
         (oldPath !== undefined && n.file.path.startsWith(oldPath + "/")));
       if (affected || path === null || !groups.get(path)?.includes(n.view) || !this.showsNote(n) ||
-          (n.bound ? !n.bound.active() : n.cm.state.doc !== n.before))
+          (!n.bound && n.cm.state.doc !== n.before))
         this.leave(n);
     }
   }

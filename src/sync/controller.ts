@@ -453,7 +453,7 @@ export class SyncController {
           let restored = ledger.getSnapshot().restored;
           this.clientStops.push(ledger.subscribe(() => {
             const ready = ledger.getSnapshot().restored;
-            if (this.reportsRooms()) this.reportFenceSoon(ready && !restored);
+            if (supportsFileRooms(this.client)) this.reportFenceSoon(ready && !restored);
             restored = ready;
           }));
           this.rooms = new NoteRooms(client, fence, () => {
@@ -480,7 +480,8 @@ export class SyncController {
       this.clientStops.push(
         client.onLink(onLink),
         client.onStatus((live) => {
-          if (this.reportsRooms() && live.confirmedThrough !== this.snapshotValue.live?.confirmedThrough) this.reportFenceSoon();
+          const previous = this.snapshotValue.live;
+          if (previous && live.confirmedThrough > previous.confirmedThrough && supportsFileRooms(this.client)) this.reportFenceSoon();
           this.set({ live });
         }),
         client.onHolds((holds) => this.set({ holds: holds.map(heldFile) })),
@@ -541,25 +542,20 @@ export class SyncController {
     this.rooms?.viewsChanged();
   }
 
-  private reportsRooms(): boolean {
-    const client = this.client;
-    return !!client && supportsFileRooms(client);
-  }
-
   reportDelete(file: { path: string }): void {
     this.reporting = undefined;
     this.rooms?.viewsChanged(file);
-    if (this.reportsRooms()) this.reportFenceSoon();
+    if (supportsFileRooms(this.client)) this.reportFenceSoon();
   }
 
   reportRename(file?: { path: string }, oldPath?: string): void {
     this.reporting = undefined;
     if (file) this.rooms?.viewsChanged(file, oldPath);
-    if (this.reportsRooms()) void this.reportFence();
+    if (supportsFileRooms(this.client)) void this.reportFence();
   }
 
   afterSave(): void {
-    if (!this.reportsRooms()) { this.reportFenceSoon(); return; }
+    if (!supportsFileRooms(this.client)) { this.reportFenceSoon(); return; }
     // modify can fire inside Obsidian's save. Sample after its dirty/saving
     // flags settle, even if continuous typing keeps postponing the debounce.
     if (this.saveReport === undefined) this.saveReport = window.setTimeout(() => {

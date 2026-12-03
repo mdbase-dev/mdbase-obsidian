@@ -1985,10 +1985,10 @@ for (const reportBeforeLeave of [false, true])
     );
   });
 
-test("round 4b a read-only volume incident in hello skips admission", async t => {
+test("round 4b a read-only volume incident in current status skips admission", async t => {
   const f = await fixture(t);
-  const hello = f.client.hello;
-  t.mock.getter(f.client, "hello", () => ({ ...hello, status: { ...hello.status, incidents: [{ kind: "read_only" as const }] } }));
+  const status = f.client.status;
+  t.mock.getter(f.client, "status", () => ({ ...status, incidents: [{ kind: "read_only" as const }] }));
   const { controller, reports } = await attach(t, f);
   try {
     await delay(400);
@@ -2857,14 +2857,16 @@ for (const reused of [false, true])
     const Y = await import("yjs");
     const position = Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(peer.text!, 2));
     f.report(); await f.live();
+    let decorations = 0;
+    f.note.cm.dispatch({ effects: StateEffect.appendConfig.of(EditorView.updateListener.of(update => {
+      if (update.transactions.some(tr => tr.effects.some(effect => effect.is(showRoomPeers)))) decorations++;
+    })) });
     if (reused) f.note.view.file = {path:"Folder/another.md"};
-    const dispatch = t.mock.method(f.note.cm, "dispatch");
     await other.presence.join(f.record.id, {selection:{anchor:position,head:position}});
     await delay(100);
     const drawn = !!peerCaret(f.note.cm, "");
-    const effects = dispatch.mock.calls.length;
     f.rooms.viewsChanged(); await delay(20);
-    assert.deepEqual({drawn, dispatched:effects>0, remains:!!peerCaret(f.note.cm, "")},
+    assert.deepEqual({drawn, dispatched:decorations>0, remains:!!peerCaret(f.note.cm, "")},
       {drawn:!reused, dispatched:!reused, remains:!reused});
   });
 

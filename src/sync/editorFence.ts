@@ -17,8 +17,8 @@ import type { EditorView } from "@codemirror/view";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 
-export function supportsFileRooms(client: MdbaseClient): boolean {
-  return client.link === "open" && ["fence", "room-v1", "room-file-v1"].every(marker => client.hello?.features.includes(marker));
+export function supportsFileRooms(client: MdbaseClient | null): boolean {
+  return client?.link === "open" && ["fence", "room-v1", "room-file-v1"].every(marker => client.hello?.features.includes(marker));
 }
 
 /** The parts of Obsidian's `Editor` used. Offsets are UTF-16 code units. */
