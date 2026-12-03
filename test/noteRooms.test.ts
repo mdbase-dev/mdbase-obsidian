@@ -644,7 +644,7 @@ test("a replica deletion before Obsidian closes the leaf never recreates the rec
   assert.deepEqual(f.fence.report(), []);
 });
 
-test("plugin unload keeps the SDK client alive through the final checkpoint", async t => {
+test("plugin unload closes the editable source immediately", async t => {
   const f = await fixture(t, { confirmDelayMs: null });
   const { controller } = await attach(t, f);
   await until(() => controller.isLiveNote(f.note.view), "attached");
@@ -652,7 +652,7 @@ test("plugin unload keeps the SDK client alive through the final checkpoint", as
   controller.stop();
   assert.equal(controller.isLiveNote(f.note.view), false, "Obsidian unload proceeds immediately");
   await until(() => f.calls("submit").length === 1, "final checkpoint pending");
-  assert.equal(f.client.link, "open", "connection retained for flush");
+  await until(() => f.client.link === "closed", "source closed without waiting for confirmation", 400);
   f.replica.confirmAll();
   await until(() => f.client.link === "closed", "client closed after flush");
   assert.equal(f.replica.allRecords[0].body, BODY + " last");
@@ -983,7 +983,7 @@ for (const when of ["before", "after"]) test("SDK close offline, capture " + whe
   assert.equal(f.replica.allRecords[0].body, body);
 });
 
-test("a Reading pane in an orderly flush answers not_open even for an exact fence match", async t => {
+test("Reading during flush reports and answers from its real view", async t => {
   const f = await fixture(t, { confirmDelayMs: null });
   f.report(); await f.live();
   f.note.cm.dispatch({ changes: { from: YAML.length, insert: "last " } });
@@ -992,8 +992,9 @@ test("a Reading pane in an orderly flush answers not_open even for an exact fenc
   const hash = hashText(f.note.text());
   try {
     await until(() => f.calls("submit").length === 1, "checkpoint pending");
-    assert.deepEqual(f.fence.report(), [{ path: "note.md", dirty: false, buffer: hash }]);
-    assert.deepEqual(f.fence.apply({ path: "note.md", base: hash, expected: hash, edits: [] }), { outcome: "not_open" });
+    assert.equal(f.fence.finishing?.size ?? 0, 0);
+    assert.deepEqual(f.fence.report(), [{ path: "note.md", dirty: true, buffer: hash }]);
+    assert.deepEqual(f.fence.apply({ path: "note.md", base: hash, expected: hash, edits: [] }), { outcome: "applied" });
     f.report();
     assert.equal(f.calls("room_leave").length, 0);
   } finally { f.replica.confirmAll(); }
@@ -1145,8 +1146,11 @@ for (const cause of ["link loss", "late report failure"]) test("unload releases 
       report.mock.mockImplementation(async () => { await rejection.wait; throw new Error("claim refused"); });
       controller.reportRename();
     }
+    f.leaves.length = 0;
+    controller.roomViewsChanged();
+    await until(() => f.calls("submit").length === 1, "closed pane already flushing");
     controller.stop();
-    await until(() => f.calls("submit").length === 1, "unload is waiting for a checkpoint");
+    assert.equal(f.client.link, "open", "unload waits for the existing flush");
     if (cause === "link loss") f.session.close();
     else rejection.release();
     await until(() => f.client.link === "closed", "retired client closed promptly", 500);
@@ -1201,4 +1205,237 @@ test("room framing matches the parsed boundary and a large ordinary body needs o
   const fullRead = t.mock.method(text, "toJSON");
   assert.ok(roomTextFits(Text.empty, 0, text));
   assert.equal(fullRead.mock.callCount(), 0, "bounded prefix check did not materialize the room text");
+});
+
+for (const how of ["reopen", "reading to source", "surviving split", "different file at the same path"]) {
+  test("second review editable path during flush: " + how, async t => {
+    const f = await fixture(t, { confirmDelayMs: null });
+    f.report(); await f.live();
+    f.note.cm.dispatch({ changes: { from: f.note.cm.state.doc.length, insert: " A" } });
+    f.note.save();
+    const old = f.note.text();
+    const b = how === "reading to source" ? f.note :
+      editor(t, how === "different file at the same path" ? { path: PATH } : f.file, old);
+    if (how === "surviving split") {
+      f.leaves.push({view: b.view, activeTime: 2});
+      b.cm.focus(); f.rooms.viewsChanged(b.cm);
+    }
+    if (how === "reading to source") f.note.view.getMode = () => "preview";
+    else f.leaves.shift();
+    f.rooms.viewsChanged();
+    try {
+      await until(() => f.calls("submit").length === 1, "outgoing checkpoint awaiting confirmation");
+      if (how === "reading to source") f.note.view.getMode = () => "source";
+      else if (how !== "surviving split") f.leaves.push({view: b.view, activeTime: 3});
+      b.cm.focus();
+      f.rooms.viewsChanged(b.cm);
+      b.cm.dispatch({changes: {from: b.cm.state.doc.length, insert: " B"}, userEvent: "input.type"});
+      f.rooms.viewsChanged();
+      b.save();
+      f.report();
+      const delta = {path:"note.md", base:hashText(old), expected:hashText("remote " + old), edits:[[0,0,"remote "]] as [number,number,string][]};
+      const actual = {live:f.rooms.isLive(b.view), hashIsSaved:f.fence.report()[0]?.buffer === hashText(b.text()),
+        answer:f.fence.apply(delta).outcome, joins:f.calls("room_join").length};
+      assert.deepEqual(actual, {live:false, hashIsSaved:true, answer:"buffer_changed", joins:1},
+        "newly editable note must protect its saved bytes from a stale file write");
+    } finally { f.replica.confirmAll(); }
+  });
+}
+
+test("second review successive holders of a reused path both close", async t => {
+  const f = await fixture(t);
+  f.replica.stallConfirmations();
+  const recordB = f.replica.seed({path:"b.md",body:"B"});
+  const fileB = {path:"Folder/b.md"};
+  const b = editor(t,fileB,YAML + "B");
+  f.leaves.push({view:b.view,activeTime:0});
+  f.report(); await f.live();
+  await until(() => f.rooms.isLive(b.view),"second record bound");
+  f.note.cm.dispatch({changes:{from:f.note.cm.state.doc.length,insert:" A"}});
+  b.cm.dispatch({changes:{from:b.cm.state.doc.length,insert:" B"}});
+  f.leaves.shift();
+  f.rooms.viewsChanged();
+  await until(() => f.calls("submit").length >= 1,"A flushing");
+  // A's file is moved away while its old path is retained. B takes that path.
+  f.file.path = "Folder/old.md";
+  f.replica.renameElsewhere(f.record.id,"old.md");
+  f.replica.renameElsewhere(recordB.id,"note.md");
+  fileB.path = PATH;
+  f.report();
+  assert.ok(f.rooms.isLive(b.view));
+  f.leaves.length = 0;
+  f.rooms.viewsChanged();
+  f.replica.stallConfirmations(false); f.replica.confirmAll();
+  await until(() => !f.fence.finishing?.size,"destination entry released");
+  await delay(4100); // both independent deadlines have now expired
+  f.leaves.push({view:f.note.view,activeTime:1});
+  f.note.save();
+  f.report(); await delay(120);
+  assert.deepEqual({left:f.calls("room_leave").length, readmitted:f.rooms.isLive(f.note.view)},
+    {left:2,readmitted:true},"old record can return after both deadlines");
+});
+
+test("second review outgoing serialized hash after a CRLF leaf is reused", async t => {
+  const f = await fixture(t,{confirmDelayMs:null},BODY,YAML);
+  f.note.view.getViewData = () => f.note.cm.state.doc.sliceString(0, undefined, "\r\n");
+  f.note.save();
+  f.report(); await f.live();
+  f.note.cm.dispatch({changes:{from:f.note.cm.state.doc.length,insert:" typed"}});
+  f.note.save();
+  const saved = f.note.view.lastSavedData as string;
+  const next = editor(t,{path:"Folder/different.md"},"other");
+  Object.assign(f.note.view,next.view);
+  f.rooms.viewsChanged();
+  try {
+    assert.equal(f.fence.report().find(e => e.path === "note.md")?.buffer,hashText(saved));
+  } finally { f.replica.confirmAll(); }
+});
+
+for (const stage of ["first read","room join","final read"]) {
+  test("second review old reply delivered after reconnect: " + stage, async t => {
+    const f = await fixture(t);
+    await f.join(await f.peerClient()); // a delayed room_join response must discover the other writer
+    const arrived = latch(), release = latch(), ack = latch();
+    let reads = 0;
+    f.wire.mock.mockImplementation(async (...args) => {
+      const result = await f.request(...args);
+      if ((args[0] === "get" && ++reads === (stage === "first read" ? 1 : stage === "final read" ? 2 : -1))
+        || (stage === "room join" && args[0] === "room_join")) { arrived.release(); await release.wait; }
+      return result;
+    });
+    const {controller,report} = await attach(t,f);
+    try {
+      await arrived.wait;
+      const resume = await interruptLink(t,f);
+      report.mock.mockImplementation(async () => ack.wait);
+      f.note.cm.dispatch({changes:{from:f.note.cm.state.doc.length,insert:" offline"}});
+      f.note.save();
+      const wire = t.mock.method(sdk.Session.prototype,"request");
+      resume(); await until(() => f.client.link === "open","reopened without a report ack");
+      const newSession = await transport(f.client);
+      release.release(); await delay(75);
+      const traffic = wire.mock.calls.filter(c => c.this === newSession &&
+        ["room_join","room_send","submit"].includes(c.arguments[0])).map(c => c.arguments[0]);
+      // SDK 0.7.13 starts discovery before handing back a delayed join, mdbase-dev/mdbase-connect#2502.
+      assert.deepEqual(traffic, stage === "room join" ? ["room_send"] : []);
+      assert.deepEqual([controller.isLiveNote(f.note.view),f.note.text()],[false,YAML + BODY + " offline"]);
+    } finally { release.release(); ack.release(); controller.stop(); }
+  });
+}
+
+test("second review a missing claim while the newest report is awaiting its answer", async t => {
+  const f = await fixture(t);
+  const {controller,report} = await attach(t,f);
+  const denied = latch(), next = latch(), accepted = latch();
+  try {
+    await until(() => controller.isLiveNote(f.note.view),"bound");
+    report.mock.mockImplementationOnce(async () => { await denied.wait; throw new Error("path no longer claimed"); });
+    controller.reportRename();
+    report.mock.mockImplementation(async () => { accepted.release(); await next.wait; });
+    controller.reportRename();
+    await accepted.wait; denied.release(); await delay(30);
+    f.note.cm.dispatch({changes:{from:f.note.cm.state.doc.length,insert:" X"}});
+    f.note.save();
+    // This session lost its file claim. Its save is an ordinary edit at the replica.
+    f.replica.editElsewhere(f.record.id,{body:BODY+" X"});
+    await delay(40);
+    assert.deepEqual({bound:controller.isLiveNote(f.note.view), buffer:f.note.text()},
+      {bound:false,buffer:YAML+BODY+" X"});
+  } finally { next.release(); denied.release(); controller.stop(); }
+});
+
+test("second review renamed note saves before the destination claim is acquired", async t => {
+  const f = await fixture(t);
+  const {controller,report} = await attach(t,f);
+  let held = "note.md";
+  const wait = latch();
+  try {
+    await until(() => controller.isLiveNote(f.note.view),"initial binding");
+    report.mock.mockImplementation(async entries => { await wait.wait; held = entries[0]?.path ?? ""; });
+    f.file.path = "Folder/new.md";
+    f.replica.renameElsewhere(f.record.id,"new.md");
+    controller.reportRename();
+    assert.equal(controller.isLiveNote(f.note.view), false, "rename revoked the old claim synchronously");
+    assert.notEqual(held,"new.md");
+    f.note.cm.dispatch({changes:{from:f.note.cm.state.doc.length,insert:" once"}});
+    f.note.save();
+    // The replica knows the record at new.md; the accepted report holds only note.md.
+    const saved = f.note.text().slice(YAML.length);
+    f.replica.editElsewhere(f.record.id,{body:saved});
+    await delay(30);
+    // Allow the SDK's actual idle checkpoint to settle.
+    await delay(2350);
+    assert.deepEqual({buffer:f.note.text(),record:f.replica.allRecords[0].body},
+      {buffer:YAML+BODY+" once",record:BODY+" once"});
+  } finally { wait.release(); controller.stop(); }
+});
+
+
+for (const reuse of ["reset state", "dispatch replacement", "replace editor"]) {
+  test("leaf reuse keeps the last bound document and flushes it: " + reuse, async t => {
+    const f = await fixture(t, { confirmDelayMs: null });
+    f.report(); await f.live();
+    const peer = await f.join(await f.peerClient());
+    const flush = t.mock.method(Object.getPrototypeOf(peer) as RoomHandle, "flush");
+    f.note.cm.dispatch({changes: {from: YAML.length, insert: "last "}});
+    f.note.save();
+    const outgoing = f.note.text();
+    await until(() => peer.text!.toString() === "last " + BODY, "peer received outgoing edit");
+    if (reuse === "replace editor") Object.assign(f.note.view, editor(t, {path:"Folder/b.md"}, "second").view);
+    else {
+      f.note.view.file = {path:"Folder/b.md"};
+      if (reuse === "reset state") f.note.cm.setState(EditorState.create({doc:"second"}));
+      else f.note.cm.dispatch({changes:{from:0, to:f.note.cm.state.doc.length, insert:"second"}, userEvent:"set", filter:false});
+    }
+    f.rooms.viewsChanged();
+    try {
+      assert.equal(flush.mock.callCount(), 1, "an orderly leaf departure flushes its own document");
+      assert.equal(f.fence.report().find(e => e.path === "note.md")?.buffer, hashText(outgoing));
+      await delay(60);
+      assert.equal(peer.text!.toString(), "last " + BODY, "replacement bytes stayed in the next note");
+    } finally { f.replica.confirmAll(); }
+  });
+}
+
+for (const cause of ["rename", "delete"]) test("vault event ends an existing flush at once: " + cause, async t => {
+  const f = await fixture(t, {confirmDelayMs:null});
+  const {controller, report} = await attach(t, f);
+  try {
+    await until(() => controller.isLiveNote(f.note.view), "bound");
+    f.note.cm.dispatch({changes:{from:YAML.length, insert:"p"}});
+    f.leaves.length = 0;
+    controller.roomViewsChanged();
+    await until(() => f.calls("submit").length === 1, "flush pending");
+    const ack = latch();
+    report.mock.mockImplementation(async () => ack.wait);
+    if (cause === "rename") f.file.path = "Folder/other.md";
+    // Drive the same callback used by Obsidian's vault.
+    if (cause === "rename") controller.reportRename();
+    else (controller as unknown as {reportDelete(file: typeof f.file):void}).reportDelete(f.file);
+    await until(() => f.calls("room_leave").length === 1, "leave without waiting for confirmation", 350);
+    ack.release();
+  } finally { f.replica.confirmAll(); controller.stop(); }
+});
+
+for (const event of ["hold", "conflict", "body", "move"]) test("record event just after admission: " + event, async t => {
+  const f = await fixture(t);
+  const {controller} = await attach(t,f);
+  try {
+    await until(() => controller.isLiveNote(f.note.view),"live before event");
+    if (event === "hold") f.replica.hold(f.record.id);
+    if (event === "conflict") f.replica.conflict(f.record.id,{field:"title",kept:"here",lost:"there"});
+    if (event === "body") f.replica.editElsewhere(f.record.id,{body:"different"});
+    if (event === "move") {
+      f.replica.renameElsewhere(f.record.id,"new.md");
+      f.file.path = "Folder/new.md";
+      controller.reportRename();
+      assert.equal(controller.isLiveNote(f.note.view),false);
+      await until(() => f.calls("room_leave").length === 1, "old membership ended");
+      await until(() => controller.isLiveNote(f.note.view), "destination admitted");
+    } else {
+      await delay(70);
+      assert.ok(controller.isLiveNote(f.note.view));
+      assert.equal(f.note.text(), YAML + (event === "body" ? "different" : BODY));
+    }
+  } finally { controller.stop(); }
 });
