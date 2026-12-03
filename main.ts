@@ -283,7 +283,10 @@ export default class MdbasePlugin extends Plugin {
       }),
     );
 
-    this.registerEvent(this.app.workspace.on("active-leaf-change", () => void this.updateNoteStatus()));
+    this.registerEvent(this.app.workspace.on("active-leaf-change", () => {
+      reportOpenNotes();
+      void this.updateNoteStatus();
+    }));
     this.registerEvent(this.app.metadataCache.on("changed", (file) => {
       if (file.path === this.app.workspace.getActiveFile()?.path) void this.updateNoteStatus();
     }));

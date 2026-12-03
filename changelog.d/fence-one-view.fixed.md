@@ -1,0 +1,1 @@
+When the mdbase desktop app reconnects, open notes are protected again immediately. For a note open in several panes, sync sends edits to the most recently active editing pane. A note open only in Reading view can show changes from other devices as soon as all its panes are clean.

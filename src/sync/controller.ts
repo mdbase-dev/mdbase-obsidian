@@ -148,13 +148,13 @@ export class SyncController {
   private clientFor: string | null = null;
   private linkAttempt = 0;
   private clientStops: (() => void)[] = [];
-  private fence: EditorFence | null = null;
+  private reportOpenNotes: (() => Promise<void>) | null = null;
   private fenceTimer: number | null = null;
   private signInDeadline = 0;
   /** An SDK host being torn down; no new one starts until it has let go. */
   private releasing: Promise<void> | null = null;
 
-  constructor(private readonly host: SyncHost, readonly mobile: boolean) {
+  constructor(private readonly host: SyncHost, readonly mobile: boolean, private readonly loadDaemonSdk = () => import("./daemonSdk")) {
     this.cli = new MdbaseCli(() => (this.mobile ? null : findBinary(host.binaryOverride())));
   }
 
@@ -181,7 +181,6 @@ export class SyncController {
   stop(): void {
     this.stopped = true;
     if (this.timer !== null) window.clearTimeout(this.timer);
-    if (this.fenceTimer !== null) window.clearTimeout(this.fenceTimer);
     this.timer = null;
     // The SDK host first: nothing else may keep it (and its port and Worker) alive.
     try { void this.dropNative(); } finally { this.closeLink(); }
@@ -399,7 +398,7 @@ export class SyncController {
     this.clientFor = collection.id;
     this.set({ link: "connecting" });
     try {
-      const sdk = await import("./daemonSdk");
+      const sdk = await this.loadDaemonSdk();
       const staticKey = await sdk.loadOrCreateClientKey("mdbase-obsidian");
       const connector = sdk.localLinkConnector({
         collection: collection.id,
@@ -421,17 +420,25 @@ export class SyncController {
         client.close();
         return;
       }
+      const fence = new EditorFence(this.host.workspace(), prefix);
       this.client = client;
-      this.fence = new EditorFence(this.host.workspace(), prefix);
-      client.offerFence(async (request) => this.fence?.apply(request) ?? { outcome: "not_open" });
+      this.reportOpenNotes = () => sdk.reportFence(client, fence.report());
+      client.offerFence(async (request) => {
+        if (this.client !== client || client.link !== "open") throw new Error("The editor fence is unavailable");
+        return fence.apply(request);
+      });
+      const onLink = (state: MdbaseClient["link"]) => {
+        if (this.client !== client) return;
+        this.set({ link: state === "open" ? "open" : state === "reconnecting" ? "connecting" : "failed" });
+        if (state === "open") void this.reportFence();
+      };
       this.clientStops.push(
         client.onStatus((live) => this.set({ live })),
         client.onHolds((holds) => this.set({ holds: holds.map(heldFile) })),
         client.onConflicts((entries) => void this.showMerged(client, entries)),
-        client.onLink((state) => this.set({ link: state === "open" ? "open" : state === "reconnecting" ? "connecting" : "failed" })),
+        client.onLink(onLink),
       );
-      this.set({ link: "open" });
-      this.reportFenceSoon();
+      onLink(client.link); // onLink only subscribes to later transitions.
       void client.listConflicts().then((entries) => this.showMerged(client, entries), () => undefined);
     } catch (error) {
       if (attempt !== this.linkAttempt) return;
@@ -455,22 +462,35 @@ export class SyncController {
   private closeLink(): void {
     this.linkAttempt++;
     for (const stop of this.clientStops.splice(0)) stop();
-    this.client?.close();
+    this.clearFenceTimer();
+    const client = this.client;
     this.client = null;
+    client?.close();
     this.clientFor = null;
-    this.fence = null;
+    this.reportOpenNotes = null;
     if (this.snapshotValue.link !== "off" && this.snapshotValue.link !== "declined") this.set({ link: "off", live: null, merged: [] });
+  }
+
+  private clearFenceTimer(): void {
+    if (this.fenceTimer !== null) window.clearTimeout(this.fenceTimer);
+    this.fenceTimer = null;
+  }
+
+  private async reportFence(): Promise<void> {
+    this.clearFenceTimer();
+    if (this.client?.link !== "open" || !this.reportOpenNotes) return;
+    try {
+      await this.reportOpenNotes();
+    } catch (error) {
+      console.warn("mdbase: could not report open notes", error);
+    }
   }
 
   /** Call when open notes, or their unsaved state, may have changed. */
   reportFenceSoon(): void {
-    if (!this.client || !this.fence) return;
-    if (this.fenceTimer !== null) window.clearTimeout(this.fenceTimer);
-    this.fenceTimer = window.setTimeout(() => {
-      this.fenceTimer = null;
-      const entries = this.fence?.report() ?? [];
-      void this.client?.reportFence(entries).catch((error: unknown) => console.warn("mdbase: could not report open notes", error));
-    }, 300);
+    if (this.client?.link !== "open") return;
+    this.clearFenceTimer();
+    this.fenceTimer = window.setTimeout(() => void this.reportFence(), 300);
   }
 
   private readonly paths = new Map<string, string>();

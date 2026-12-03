@@ -1,17 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { safeFolderName, type SyncSnapshot } from "../src/sync/controller";
+import type { MdbaseClient } from "@mdbase-dev/sdk/thin-client";
+import { SyncController, safeFolderName, type SyncSnapshot } from "../src/sync/controller";
 import { candidateBinaries, collectionIdFrom, stateDir, vaultCollection, type CollectionStatus, type DaemonStatus } from "../src/sync/daemon";
-import { applyScalarEdits, EditorFence, hashText, minimalChange, scalarToUtf16 } from "../src/sync/editorFence";
+import { applyScalarEdits, type FenceEntry, EditorFence, hashText, minimalChange, scalarToUtf16 } from "../src/sync/editorFence";
 import { AWAITING_APPROVAL, HANDED_OVER, NEEDS_APPROVAL, STARTING_STALLED, errorText, failedText, modeName, signOutText, stoppedText, summarize, unlockProblemText } from "../src/sync/words";
 import { describeFailure } from "../src/sync/native/failures";
 import { differingLines, nameFromLink, syncNowSummary } from "../src/workspace/syncPane";
 import type { ActivityKind } from "../src/sync/native/device";
 
-test("the lazy daemon link exposes the three functions used from the packaged SDK", async () => {
+test("the lazy daemon link exposes the packaged connection functions and the session-scoped report", async () => {
   const link = await import("../src/sync/daemonSdk");
   const sdk = await import("@mdbase-dev/sdk/thin-client");
-  assert.deepEqual(Object.keys(link).sort(), ["connect", "loadOrCreateClientKey", "localLinkConnector"]);
+  assert.deepEqual(Object.keys(link).sort(), ["connect", "loadOrCreateClientKey", "localLinkConnector", "reportFence"]);
   assert.equal(link.connect, sdk.connect);
   assert.equal(link.loadOrCreateClientKey, sdk.loadOrCreateClientKey);
   assert.equal(link.localLinkConnector, sdk.localLinkConnector);
@@ -125,6 +126,10 @@ function editorView(path: string, value: string, saved: string | null = value) {
   const view = {
     file: { path },
     lastSavedData: saved,
+    dirty: false,
+    saving: false,
+    getMode: () => "source",
+    getViewData: () => value,
     editor: {
       getValue: () => value,
       offsetToPos: (offset: number) => ({ line: 0, ch: offset }),
@@ -152,6 +157,171 @@ test("the fence reports open notes inside the collection folder and applies only
   assert.equal(a.transactions.length, 1);
   const unknownSaveState = editorView("Team/Plan.md", "one", null);
   assert.equal(new EditorFence({ getLeavesOfType: () => [{ view: unknownSaveState.view }] }, "Team").report()[0].dirty, true, "unknown save state reports dirty");
+});
+
+test("the most recently active split supplies the buffer and alone receives the transaction", () => {
+  const older = editorView("Plan.md", "older");
+  const recent = editorView("Plan.md", "recent");
+  const leaves = [{ view: older.view, activeTime: 1 }, { view: recent.view, activeTime: 2 }];
+  const workspace = { getLeavesOfType: () => leaves, getMostRecentLeaf: () => ({ view: {} }) };
+  const fence = new EditorFence(workspace, "");
+  const entry = { path: "Plan.md", dirty: false, buffer: hashText("recent") };
+  assert.deepEqual(fence.report(), [entry]);
+  older.view.dirty = true;
+  assert.deepEqual(fence.report(), [{ ...entry, dirty: true }]);
+  assert.deepEqual(fence.apply({ path: entry.path, base: hashText("older"), expected: hashText("older!"), edits: [[5, 5, "!"]] }),
+    { outcome: "buffer_changed", buffer: "recent" });
+  assert.deepEqual(fence.apply({ path: entry.path, base: entry.buffer, expected: hashText("recent!"), edits: [[6, 6, "!"]] }),
+    { outcome: "applied" });
+  assert.equal(recent.value(), "recent!");
+  assert.equal(recent.transactions.length, 1);
+  assert.equal(older.value(), "older");
+  assert.equal(older.transactions.length, 0);
+});
+
+test("without activation times the fence uses the workspace's recent leaf or the first matching leaf", () => {
+  const first = { view: editorView("Plan.md", "first").view };
+  const second = { view: editorView("Plan.md", "second", null).view };
+  let recent = second;
+  const fence = new EditorFence({ getLeavesOfType: () => [first, second], getMostRecentLeaf: () => recent }, "");
+  assert.deepEqual(fence.report(), [{ path: "Plan.md", dirty: true, buffer: hashText("second") }]);
+  recent = { view: editorView("Other.md", "").view };
+  assert.deepEqual(fence.report(), [{ path: "Plan.md", dirty: true, buffer: hashText("first") }]);
+});
+
+test("a clean Reading view reports its visible text and releases the file unless it already shows the change", () => {
+  const { view, transactions } = editorView("Plan.md", "hidden", "visible");
+  view.getMode = () => "preview";
+  view.getViewData = () => "visible";
+  const fence = new EditorFence({ getLeavesOfType: () => [{ view }] }, "");
+  const base = hashText("visible");
+  assert.deepEqual(fence.report(), [{ path: "Plan.md", buffer: base, dirty: false }]);
+  const request = { path: "Plan.md", base, edits: [[7, 7, "!"]] as [number, number, string][], expected: hashText("visible!") };
+  assert.deepEqual(fence.apply({ ...request, expected: base }), { outcome: "applied" });
+  assert.deepEqual(fence.apply(request), { outcome: "not_open" });
+  assert.deepEqual(fence.apply({ ...request, base: hashText("older") }), { outcome: "not_open" });
+  assert.equal(transactions.length, 0);
+});
+
+test("Reading-only splits refuse a file write while any split is dirty or its save state is unknown", () => {
+  const recent = editorView("Plan.md", "visible");
+  const other = editorView("Plan.md", "older");
+  recent.view.getMode = other.view.getMode = () => "preview";
+  const fence = new EditorFence({ getLeavesOfType: () => [
+    { view: other.view, activeTime: 1 }, { view: recent.view, activeTime: 2 },
+  ] }, "");
+  const request = { path: "Plan.md", base: hashText("visible"), edits: [[7, 7, "!"]] as [number, number, string][], expected: hashText("visible!") };
+  other.view.dirty = true;
+  assert.deepEqual(fence.report(), [{ path: "Plan.md", dirty: true, buffer: request.base }]);
+  assert.throws(() => fence.apply(request));
+  assert.throws(() => fence.apply({ ...request, base: hashText("older") }));
+  other.view.dirty = false;
+  other.view.lastSavedData = null;
+  assert.throws(() => fence.apply(request));
+  other.view.lastSavedData = other.value();
+  assert.deepEqual(fence.apply(request), { outcome: "not_open" });
+});
+
+test("the most recent source-mode view answers even when the Reading view was active last", () => {
+  const source = editorView("Plan.md", "source");
+  const older = editorView("Plan.md", "older");
+  const reading = editorView("Plan.md", "preview");
+  reading.view.getMode = () => "preview";
+  const fence = new EditorFence({ getLeavesOfType: () => [
+    { view: reading.view, activeTime: 3 }, { view: older.view, activeTime: 1 }, { view: source.view, activeTime: 2 },
+  ] }, "");
+  const base = hashText("source");
+  assert.deepEqual(fence.report(), [{ path: "Plan.md", buffer: base, dirty: false }]);
+  assert.deepEqual(fence.apply({ path: "Plan.md", base, edits: [[6, 6, "!"]], expected: hashText("source!") }), { outcome: "applied" });
+  assert.equal(source.value(), "source!");
+  assert.equal(source.transactions.length, 1);
+  assert.equal(reading.transactions.length, 0);
+  assert.equal(older.transactions.length, 0);
+});
+
+test("an open view that cannot answer and invalid edits fail the callback", () => {
+  const { view } = editorView("Plan.md", "one");
+  const workspace = { getLeavesOfType: () => [{ view }] };
+  const fence = new EditorFence(workspace, "");
+  const req = { path: "Plan.md", base: hashText("one"), expected: hashText("one!") };
+  assert.deepEqual(fence.apply({ ...req, edits: [[1, 1, "!"]] }), { outcome: "buffer_changed", buffer: "one" });
+  assert.throws(() => fence.apply({ ...req, edits: [[4, 4, "!"]] }), RangeError);
+  view.editor.transaction = () => { throw new Error("transaction failed"); };
+  assert.throws(() => fence.apply({ ...req, edits: [[3, 3, "!"]] }), /transaction failed/);
+  const unreadable = new EditorFence({ getLeavesOfType: () => [{ view: { file: view.file } }] }, "");
+  assert.throws(() => unreadable.apply({ ...req, edits: [] }));
+});
+
+test("the daemon link reclaims immediately on every open, debounces changes, and retires its fence on close", async (t) => {
+  const sdk = await import("@mdbase-dev/sdk/thin-client");
+  const note = editorView("Plan.md", "open");
+  const leaves = [{ view: note.view }];
+  const reports: FenceEntry[][] = [];
+  let onLink!: Parameters<MdbaseClient["onLink"]>[0];
+  let apply!: Parameters<MdbaseClient["offerFence"]>[0];
+  const client = {
+    link: "open" as MdbaseClient["link"],
+    call: async (method: string, params: Parameters<typeof sdk.wire.fenceReport.dec>[0], options: { retry: boolean }) => {
+      assert.equal(method, "fence_report");
+      assert.equal(options.retry, false, "an old snapshot must never replay after the next open report");
+      reports.push(sdk.wire.fenceReport.dec(params).open);
+    },
+    offerFence: (handler: typeof apply) => { apply = handler; },
+    onLink: (listener: typeof onLink) => { onLink = listener; return () => {}; },
+    onStatus: () => () => {}, onHolds: () => () => {}, onConflicts: () => () => {},
+    listConflicts: async () => [], close: () => {},
+  };
+  const controller = new SyncController({
+    workspace: () => ({ getLeavesOfType: () => leaves }), vaultPath: () => "/home/me/Notes",
+    vaultTopLevel: () => [], binaryOverride: () => "", openUrl: () => {}, appVersion: "test",
+  }, false, async () => ({
+    ...await import("../src/sync/daemonSdk"),
+    loadOrCreateClientKey: (name) => sdk.loadOrCreateClientKey(name, { storage: sdk.memoryKeyStorage() }),
+    connect: async () => client as unknown as MdbaseClient,
+  }));
+  t.mock.method(controller.cli, "status", async () => snapshot().status);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => controller.stop());
+  const open = new Promise<void>((resolve) => {
+    const off = controller.subscribe(() => {
+      if (controller.snapshot.link === "open") { off(); resolve(); }
+    });
+  });
+  controller.start();
+  await open;
+  const entry = { path: "Plan.md", buffer: hashText("open"), dirty: false };
+  assert.deepEqual(reports, [[entry]], "initial open, before the clock advances");
+
+  const transition = (state: MdbaseClient["link"]) => { client.link = state; onLink(state, null); };
+  for (const dirty of [true, false]) {
+    controller.reportFenceSoon();
+    transition("reconnecting");
+    note.view.dirty = dirty;
+    transition("open");
+    assert.deepEqual(reports.at(-1), [{ ...entry, dirty }], "reopen captures the current view immediately");
+  }
+  assert.equal(reports.length, 3);
+  controller.reportFenceSoon();
+  t.mock.timers.tick(250);
+  controller.reportFenceSoon();
+  t.mock.timers.tick(299);
+  assert.equal(reports.length, 3);
+  leaves.pop();
+  t.mock.timers.tick(1);
+  assert.deepEqual(reports.slice(3), [[]], "closing the last note sends an empty replacement report");
+
+  const request = { path: "Plan.md", base: entry.buffer, edits: [[4, 4, "!"]] as [number, number, string][], expected: hashText("open!") };
+  assert.deepEqual(await apply(request), { outcome: "not_open" });
+  leaves.push({ view: note.view });
+  note.view.editor.transaction = () => { throw new Error("editor refused the transaction"); };
+  await assert.rejects(apply(request), /editor refused the transaction/);
+  controller.reportFenceSoon();
+  controller.stop();
+  transition("open"); // Already queued by the old SDK client.
+  controller.reportFenceSoon();
+  t.mock.timers.tick(300);
+  assert.equal(reports.length, 4);
+  await assert.rejects(apply(request), /fence is unavailable/);
 });
 
 test("comparisons show only the lines that differ, with one line around them", () => {
