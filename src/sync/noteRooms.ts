@@ -188,10 +188,7 @@ export class NoteRooms {
     try {
       const record = await this.client.get(target, { include: { body: true } });
       if (n.admission !== attempt || this.notes.get(n.file) !== n) return;
-      if (!this.eligible(n, record) || (n.handle && n.handle.status !== "live")) {
-        this.leave(n);
-        return;
-      }
+      if (!this.eligible(n, record) || (n.handle && n.handle.status !== "live")) return this.leave(n);
       if (!n.handle) {
         n.id = record.id;
         n.admission = undefined;
@@ -250,7 +247,10 @@ export class NoteRooms {
       if (!stopped && tr.origin !== cm.plugin(plugin) && tr.changed.has(text) && !roomTextFits(cm.state.doc, range.editorFrom(cm.state.doc), text))
         this.leave(n);
     };
-    const extension = [binding, EditorView.updateListener.of(update => {
+    const lifetime = ViewPlugin.define(() => ({
+      destroy: () => { if (!stopped) this.leave(n); },
+    }));
+    const extension = [binding, lifetime, EditorView.updateListener.of(update => {
       if (!stopped && !cm.plugin(plugin)) this.leave(n);
       else if (update.docChanged && shows()) n.before = cm.state.doc;
     }), EditorView.domEventHandlers({
