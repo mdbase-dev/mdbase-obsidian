@@ -1955,16 +1955,24 @@ test("round 4b a read-only volume incident in hello skips admission", async t =>
 });
 
 for (const reason of ["volume became read-only", "peer text does not fit"]) {
-  test("round 4b a leave reports once and an independent event retries once: " + reason, async t => {
+  test("round 4b a leave refreshes claims and an independent event retries once: " + reason, async t => {
     const volume = reason === "volume became read-only";
     // MemoryReplica has no volume flag. Model the resulting room_join answer
     // (writer=false) with its real non-writer room, while advertising an edit grant.
     const f = await fixture(t, volume ? { role: "viewer" } : {}, "", YAML.trimEnd());
+    const peerSave = latch();
     if (volume) {
       const hello = f.client.hello;
       t.mock.getter(f.client, "hello", () => ({ ...hello, grant: { ...hello.grant, role: "editor" as const } }));
     } else {
-      const peer = await f.join(await f.peerClient());
+      const other = await f.peerClient();
+      const session = await transport(other);
+      const send = session.request.bind(session);
+      t.mock.method(session, "request", async (...args: Parameters<typeof send>) => {
+        if (args[0] === "submit") await peerSave.wait;
+        return send(...args);
+      });
+      const peer = await f.join(other);
       peer.text!.insert(0, "cannot follow an EOF delimiter");
       // Keep the peer's edit unconfirmed: the departing room's one checkpoint
       // is refused. Otherwise close confirms the new body and ordinary
@@ -1978,12 +1986,14 @@ for (const reason of ["volume became read-only", "peer text does not fit"]) {
     try {
       await until(() => f.calls("room_leave").length === 1, "accepted handle closed");
       await delay(1050);
-      assert.deepEqual([reports.length, f.calls("room_join").length], [2, 1]);
+      assert.ok(reports.length >= 2, "the leave refreshed the claim");
+      assert.equal(f.calls("room_join").length, 1);
       controller.reportFenceSoon();
       await until(() => f.calls("room_leave").length === 2, "one new attempt after layout change");
       await delay(1050);
-      assert.deepEqual([reports.length, f.calls("room_join").length], [4, 2]);
-    } finally { controller.stop(); }
+      assert.equal(f.calls("room_join").length, 2);
+      assert.equal(f.replica.allRecords[0].body, "");
+    } finally { peerSave.release(); controller.stop(); }
   });
 }
 
@@ -2109,4 +2119,22 @@ test("round 4b limit: a late recovered receipt waits for an independent change",
     await until(() => controller.isLiveNote(f.note.view), "next peer confirmation admitted the pane");
     assert.equal(f.calls("room_join").length, 1);
   } finally { receipt.release(); controller.stop(); }
+});
+
+test("round 4b a claims-only report overtaking a slow layout report preserves its admission", async t => {
+  const f = await fixture(t);
+  f.note.view.getMode = () => "preview";
+  const { controller, report } = await attach(t, f);
+  const pending = latch(), issued = latch();
+  try {
+    report.mock.mockImplementationOnce(async () => { issued.release(); await pending.wait; });
+    f.note.view.getMode = () => "source";
+    controller.reportFenceSoon();
+    await issued.wait;
+    controller.reportFenceSoon(false);
+    await until(() => report.mock.callCount() === 3, "fresh claims reported while layout acknowledgement is delayed");
+    pending.release();
+    await until(() => controller.isLiveNote(f.note.view), "latest good answer delivers the pending admission");
+    assert.equal(f.calls("room_join").length, 1);
+  } finally { pending.release(); controller.stop(); }
 });
