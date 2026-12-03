@@ -54,7 +54,7 @@ export function linguiMacros({ production }) {
 
 /**
  * esbuild plugin for release bundles: stores each non-English compiled
- * catalogue deflated, and inflates it (synchronously, with no Node APIs) only
+ * catalogue’s values deflated in sorted English message ID order and inflates them only
  * when that language is activated. English stays plain, ready at startup.
  */
 export function compressedCatalogues() {
@@ -64,12 +64,19 @@ export function compressedCatalogues() {
       build.onLoad({ filter: /\/src\/i18n\/locales\/[a-z]+\/messages\.json$/ }, async ({ path }) => {
         if (path.endsWith("/en/messages.json")) return undefined;
         const { messages } = JSON.parse(await readFile(path, "utf8"));
-        const packed = deflateSync(Buffer.from(JSON.stringify(messages)), { level: 9 }).toString("base64");
+        const english = JSON.parse(await readFile(resolve(root, "src/i18n/locales/en/messages.json"), "utf8")).messages;
+        const ids = Object.keys(english).sort();
+        if (Object.keys(messages).length !== ids.length || ids.some(id => !Object.hasOwn(messages, id))) throw new Error("Catalogue IDs differ from English: " + path);
+        const values = ids.map(id => messages[id]);
+        const packed = deflateSync(Buffer.from(JSON.stringify(values)), { level: 9 }).toString("base64");
         return {
           contents: `import { strFromU8, unzlibSync } from "fflate";
+import english from "./src/i18n/locales/en/messages.json";
 let messages;
 export default { get messages() {
-  return messages ??= JSON.parse(strFromU8(unzlibSync(Uint8Array.from(atob(${JSON.stringify(packed)}), (char) => char.charCodeAt(0)))));
+  if (messages) return messages;
+  const values = JSON.parse(strFromU8(unzlibSync(Uint8Array.from(atob(${JSON.stringify(packed)}), (char) => char.charCodeAt(0)))));
+  return messages = Object.fromEntries(Object.keys(english.messages).sort().map((id, i) => [id, values[i]]));
 } };`,
           loader: "js", resolveDir: root, watchFiles: [path],
         };
