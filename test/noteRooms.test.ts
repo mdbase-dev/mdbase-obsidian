@@ -1370,6 +1370,7 @@ for (const stage of ["first read","room join","final read"]) {
 test("second review a missing claim while the newest report is awaiting its answer", async t => {
   const f = await fixture(t);
   const {controller,report} = await attach(t,f);
+  const rule = fileRule(t,f);
   const denied = latch(), next = latch(), accepted = latch();
   try {
     await until(() => controller.isLiveNote(f.note.view),"bound");
@@ -1381,16 +1382,20 @@ test("second review a missing claim while the newest report is awaiting its answ
     f.note.cm.dispatch({changes:{from:f.note.cm.state.doc.length,insert:" X"}});
     f.note.save();
     // This session lost its file claim. Its save is an ordinary edit at the replica.
-    f.replica.editElsewhere(f.record.id,{body:BODY+" X"});
+    rule.file = f.note.text();
+    rule.reported([]);
     await delay(40);
     assert.deepEqual({bound:controller.isLiveNote(f.note.view), buffer:f.note.text()},
       {bound:false,buffer:YAML+BODY+" X"});
+    next.release(); controller.afterSave();
+    await until(() => controller.isLiveNote(f.note.view),"readmission after a successful report");
   } finally { next.release(); denied.release(); controller.stop(); }
 });
 
 test("second review renamed note saves before the destination claim is acquired", async t => {
   const f = await fixture(t);
   const {controller,report} = await attach(t,f);
+  const rule = fileRule(t,f);
   let held = "note.md";
   const wait = latch();
   try {
@@ -1404,13 +1409,16 @@ test("second review renamed note saves before the destination claim is acquired"
     f.note.cm.dispatch({changes:{from:f.note.cm.state.doc.length,insert:" once"}});
     f.note.save();
     // The replica knows the record at new.md; the accepted report holds only note.md.
-    const saved = f.note.text().slice(YAML.length);
-    f.replica.editElsewhere(f.record.id,{body:saved});
+    rule.file = f.note.text();
+    rule.reported([]);
     await delay(30);
     // Allow the SDK's actual idle checkpoint to settle.
     await delay(2350);
     assert.deepEqual({buffer:f.note.text(),record:f.replica.allRecords[0].body},
       {buffer:YAML+BODY+" once",record:BODY+" once"});
+    wait.release(); controller.afterSave();
+    await until(() => controller.isLiveNote(f.note.view),"new path admitted from scratch");
+    assert.equal(f.calls("room_join").length,2);
   } finally { wait.release(); controller.stop(); }
 });
 
@@ -1646,4 +1654,60 @@ test("stop sees a source pane reopened before its layout callback", async t => {
     void f.rooms.stop();
     await until(() => f.calls("room_leave").length === 1,"editable path released at unload",350);
   } finally { f.replica.confirmAll(); }
+});
+
+test("a second leave at the same path closes the first handle and keeps its own hash", async t => {
+  const f = await fixture(t, {confirmDelayMs:null});
+  f.replica.seed({path:"b.md",body:"B"});
+  const fileB = {path:"Folder/b.md"};
+  const b = editor(t,fileB,YAML + "B");
+  f.leaves.push({view:b.view,activeTime:0});
+  f.report(); await f.live();
+  await until(() => f.rooms.isLive(b.view),"both bound");
+  f.note.cm.dispatch({changes:{from:YAML.length,insert:"first "}});
+  b.cm.dispatch({changes:{from:YAML.length,insert:"second "}});
+  f.leaves.shift(); f.rooms.viewsChanged();
+  await until(() => f.calls("submit").length === 1,"first leave flushing");
+  // Both panes have closed by the next layout event. Two different TFiles
+  // now name this path; there is no intervening open leaf to end the first leave.
+  fileB.path = PATH;
+  f.leaves.length = 0;
+  f.rooms.viewsChanged();
+  try {
+    await until(() => f.calls("room_leave").length === 1,"old handle closed before either confirmation",400);
+    assert.deepEqual(f.fence.report(),[{path:"note.md",dirty:false,buffer:hashText(b.text())}]);
+  } finally { f.replica.confirmAll(); }
+  await until(() => f.calls("room_leave").length === 2,"second handle closed");
+  assert.deepEqual(f.fence.report(),[]);
+});
+
+test("a whole-document set stays live for the same editor and file", async t => {
+  const f = await fixture(t);
+  const peer = await f.join(await f.peerClient());
+  f.report(); await f.live();
+  f.note.cm.dispatch({changes:{from:0,to:f.note.cm.state.doc.length,insert:YAML+"replayed"},userEvent:"set",filter:false});
+  await until(() => peer.text!.toString() === "replayed","same-note full replay reached the room");
+  assert.ok(f.rooms.isLive(f.note.view));
+});
+
+test("a replaced editor cannot send its next document through the old binding", async t => {
+  const f = await fixture(t);
+  const peer = await f.join(await f.peerClient());
+  f.report(); await f.live();
+  f.note.view.editor = editor(t,f.file,f.note.text()).view.editor;
+  f.note.cm.dispatch({changes:{from:0,to:f.note.cm.state.doc.length,insert:"other body"},userEvent:"set",filter:false});
+  await until(() => f.calls("room_leave").length === 1,"old editor abandoned");
+  assert.equal(peer.text!.toString(),BODY);
+});
+
+test("a current report cannot keep or flush a room after a required marker disappears", async t => {
+  const f = await fixture(t, {confirmDelayMs:null});
+  const peer = await f.join(await f.peerClient());
+  const flush = t.mock.method(Object.getPrototypeOf(peer) as RoomHandle,"flush");
+  f.report(); await f.live();
+  const hello = f.client.hello;
+  t.mock.getter(f.client,"hello",() => ({...hello,features: hello.features.filter(x => x !== "room-file-v1")}));
+  f.leaves.length = 0; f.rooms.viewsChanged();
+  await until(() => f.calls("room_leave").length === 1,"closed without file rule");
+  assert.equal(flush.mock.callCount(),0);
 });
