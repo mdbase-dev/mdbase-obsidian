@@ -73,13 +73,13 @@ const markers = ["room-file-v1", "fence", "room-v1"];
 const events = { changed() {}, ended() {} };
 // The vendored SDK strips @internal declarations; observe the real transport in tests.
 const transport = (client: MdbaseClient) => (client as unknown as { ready(): Promise<sdk.Session> }).ready();
-async function fixture(t: TestContext, options: MemoryReplicaOptions = {}, body = BODY, head = YAML) {
+async function fixture(t: TestContext, options: MemoryReplicaOptions = {}, body = BODY, head = YAML, restoreLedger = true) {
   const replica = new MemoryReplica({ confirmDelayMs: 0, features: markers, ...options });
   const record = replica.seed({ path: "note.md", body });
   const connector = replica.connector();
   const client = await sdk.connect({ connector, app: { name: "Obsidian", version: "test" }, features: markers, reconnect: { minDelayMs: 10, maxDelayMs: 15 } });
-  // Start ledger restoration exactly as the controller does on capability admission.
-  await until(() => client.ledger.getSnapshot().restored, "restored device ledger");
+  // Most cases start with a restored ledger. Startup tests let the controller open it.
+  if (restoreLedger) await until(() => client.ledger.getSnapshot().restored, "restored device ledger");
   const file = { path: PATH };
   const note = editor(t, file, head + body);
   const leaves = [{ view: note.view, activeTime: 1 }];
@@ -2064,4 +2064,49 @@ for (const first of ["leave", "layout"]) test("round 4b a scheduled layout repor
     await until(() => controller.isLiveNote(split.view), "one coalesced report admitted the split");
     assert.equal(reports.length, 2);
   } finally { controller.stop(); }
+});
+
+test("round 4b initial ledger restoration wakes an idle clean pane once", async t => {
+  const f = await fixture(t, {}, BODY, YAML, false);
+  const restore = latch();
+  f.wire.mock.mockImplementation(async (...args) => {
+    if (args[0] === "list_pending") await restore.wait;
+    return f.request(...args);
+  });
+  const { controller } = await attach(t, f);
+  try {
+    await until(() => f.calls("get").length === 1, "initial report tried the pane");
+    await delay(350);
+    assert.equal(f.calls("room_join").length, 0);
+    restore.release();
+    await until(() => controller.isLiveNote(f.note.view), "restored ledger triggered admission");
+    assert.equal(f.calls("room_join").length, 1);
+  } finally { restore.release(); controller.stop(); }
+});
+
+test("round 4b limit: a late recovered receipt waits for an independent change", async t => {
+  const f = await fixture(t, { confirmDelayMs: null });
+  const writer = await f.peerClient();
+  await writer.update(f.record.id, { patch: { title: "adopted" } });
+  await until(() => f.client.ledger.getSnapshot().pending.length === 1, "pending write adopted from the other session");
+  const receipt = latch();
+  f.wire.mock.mockImplementation(async (...args) => {
+    if (args[0] === "receipt") await receipt.wait;
+    return f.request(...args);
+  });
+  const { controller, reports } = await attach(t, f);
+  try {
+    await until(() => f.calls("get").length === 1, "pending record examined");
+    f.replica.confirmAll();
+    await until(() => f.calls("receipt").length > 0 && f.calls("get").length >= 2, "confirmation report ran before receipt lookup returned");
+    assert.equal(f.calls("room_join").length, 0);
+    const count = reports.length;
+    receipt.release();
+    await until(() => reports.length > count && !f.client.ledger.getSnapshot().pending.length, "late retirement refreshed the claim");
+    await delay(350);
+    assert.equal(f.calls("room_join").length, 0);
+    f.replica.editElsewhere(f.record.id, { frontmatter: { title: "peer" } });
+    await until(() => controller.isLiveNote(f.note.view), "next peer confirmation admitted the pane");
+    assert.equal(f.calls("room_join").length, 1);
+  } finally { receipt.release(); controller.stop(); }
 });
