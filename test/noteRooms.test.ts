@@ -323,14 +323,16 @@ test("presence publishes and clears selection, draws and removes a peer's cursor
   const plain = new EditorView({ doc: BODY, extensions: [roomBinding(peer.text!)], parent: document.body });
   t.after(() => plain.destroy());
   const state = { selection: selected, name: "forged", color: "pink" };
-  const cursors = roomCursors([
+  const participants = [
     { session: new Uint8Array([2,255]), account: "account", app: "Editor", state, lastSeen: 0 },
     { session: new Uint8Array([3,255]), account: "account", state, lastSeen: 0 },
-  ]);
+  ];
+  const cursors = roomCursors(participants);
   plain.dispatch({ effects: showRoomPeers.of(cursors) });
   const drawn = Array.from(plain.dom.querySelectorAll<HTMLElement>(".cm-roomCaret"));
   assert.deepEqual(drawn.map(caret => caret.textContent).sort(), ["", "Editor"]);
-  const colors = drawn.map(caret => caret.style.getPropertyValue("--room-peer"));
+  const colors = cursors.map(cursor => cursor.color);
+  assert.deepEqual(roomCursors(participants.map(p => ({ ...p, state: { ...p.state, color: "forged" } }))).map(c => c.color), colors);
   assert.ok(colors.every(color => color && color !== state.color));
   assert.notEqual(colors[0], colors[1]);
   plain.dispatch({ effects: showRoomPeers.of([]) });
@@ -2706,6 +2708,208 @@ test("round 4c deferred cleanup preserves a replacement in the same compartment"
   f.note.cm.dispatch({ effects: mode.reconfigure(replacement) });
   await Promise.resolve();
   assert.equal(mode.get(f.note.cm.state), replacement);
+});
+
+for (const closed of [true, false])
+  test("round 5 layout notification " + (closed ? "closes" : "keeps") + " the pane during an editor update", async t => {
+    const f = await fixture(t);
+    const peer = await f.join(await f.peerClient());
+    const { controller } = await attach(t, f);
+    t.after(() => controller.stop());
+    await until(() => controller.isLiveNote(f.note.view), "bound before layout");
+    const remove = t.mock.method(f.client.presence, "leave");
+    const trigger = StateEffect.define<null>();
+    const { ViewPlugin } = await import("@codemirror/view");
+    // Install ahead of the binding so the workspace event occurs before it sees this edit.
+    const { Prec } = await import("@codemirror/state");
+    let inside: unknown;
+    f.note.cm.dispatch({effects: StateEffect.appendConfig.of(Prec.highest(ViewPlugin.define(() => ({
+      update(update) {
+        if (!update.transactions.some(tr => tr.effects.some(e => e.is(trigger)))) return;
+        if (closed) f.leaves.length = 0;
+        controller.reportFenceSoon();
+        controller.roomViewsChanged();
+        inside = { live: controller.isLiveNote(f.note.view), presenceLeaves: remove.mock.callCount() };
+      }
+    }))))});
+    f.note.cm.dispatch({effects: trigger.of(null), changes: {from: YAML.length, insert: "first "}});
+    f.note.cm.dispatch({changes: {from: YAML.length, insert: "second "}});
+    await delay(70);
+    if (closed) await until(() => f.calls("room_leave").length === 1, "conditional close sent its final checkpoint");
+    const record = closed ? (await f.client.get(f.record.id,{include:{body:true}})).body : null;
+    assert.deepEqual({ inside, peer: peer.text!.toString(), pane: f.note.text(), record },
+      { inside: { live: !closed, presenceLeaves: Number(closed) }, peer: (closed ? "" : "second first ") + BODY,
+        pane: YAML+"second first "+BODY, record:closed ? BODY : null });
+  });
+
+for (const stage of ["first read", "join", "final read"])
+  for (const admit of [true, false])
+    test("round 5 dirty split during " + stage + " with " + (admit ? "admission" : "claims refresh"), async t => {
+      const f = await fixture(t);
+      const split = editor(t, f.file, f.note.text());
+      f.leaves.push({view: split.view, activeTime: 0});
+      const held = latch(), release = latch();
+      let reads = 0;
+      f.wire.mock.mockImplementation(async (...args) => {
+        const result = await f.request(...args);
+        if ((args[0] === "get" && ++reads === (stage === "first read" ? 1 : stage === "final read" ? 2 : -1)) ||
+            (args[0] === "room_join" && stage === "join")) {
+          held.release(); await release.wait;
+        }
+        return result;
+      });
+      try {
+        f.report(); await held.wait;
+        split.cm.dispatch({changes: { from: YAML.length, insert: "unsaved in split " }});
+        const entries = f.fence.report();
+        assert.equal(entries[0].dirty, true);
+        f.rooms.reported(entries, admit);
+        release.release(); await delay(170);
+        assert.deepEqual({bound:f.rooms.isLive(f.note.view), entries:f.fence.report(), presence:f.calls("presence_join").length},
+          {bound:false, entries, presence:0}, "the second pane still contains unsaved text");
+        split.cm.dispatch({ changes: {from: 0, to: split.cm.state.doc.length, insert: f.note.text()} });
+        split.save(); f.report(); await f.live();
+      } finally { release.release(); }
+    });
+
+for (const source of ["editor identity", "incompatible peer text"])
+  test("round 5 stops membership immediately when the binding detects " + source, async t => {
+    const f = await fixture(t, {}, source === "editor identity" ? BODY : "", source === "editor identity" ? YAML : "---\na: 1\n---");
+    const peer = await f.join(await f.peerClient());
+    const listen = t.mock.method(Object.getPrototypeOf(peer) as RoomHandle, "listen");
+    f.report(); await f.live();
+    const handle = listen.mock.calls[0].this as RoomHandle;
+    const close = t.mock.method(handle, "close"), leave = t.mock.method(f.client.presence, "leave");
+    if (source === "editor identity") {
+      f.note.view.file = { path:"Folder/other.md" };
+      f.note.cm.dispatch({changes:{from:0, insert:"next note "}});
+    } else {
+      handle.text!.doc!.transact(() => handle.text!.insert(0, "new body"), {});
+    }
+    const immediate = { close:close.mock.callCount(), leave:leave.mock.callCount(), live:f.rooms.isLive(f.note.view) };
+    await Promise.resolve();
+    assert.deepEqual({immediate, later:[close.mock.callCount(),leave.mock.callCount()]},
+      {immediate:{close:1, leave:1, live:false}, later:[1,1]});
+  });
+
+test("round 5 a confirmation after a refused initial report admits a clean pane", async t => {
+  const f = await fixture(t);
+  const {controller, reports} = await attach(t, f, undefined, async () => { throw Error("first claim refused"); });
+  t.after(() => controller.stop());
+  const before = controller.snapshot.live?.confirmedThrough;
+  f.replica.editElsewhere(f.record.id, {frontmatter: {topic: "changed"}});
+  await until(() => controller.snapshot.live?.confirmedThrough !== before, "confirmation reached the controller");
+  await delay(450);
+  const afterConfirmation = {reports: reports.length, live:controller.isLiveNote(f.note.view)};
+  controller.reportFenceSoon();
+  await until(() => controller.isLiveNote(f.note.view), "unchanged pane admits after a later layout");
+  assert.deepEqual(afterConfirmation, {reports:2,live:true});
+});
+
+for (const event of ["focus notification", "no editor event", "typing before live"])
+  test("round 5 clean SDK replacement with " + event, async t => {
+    const f = await fixture(t);
+    // Learn the handle type on a different record so this note has a single writer on reset.
+    const otherRecord = f.replica.seed({path:"other.md",body:"other"});
+    const other = await f.join(await f.peerClient(), otherRecord.id);
+    const prototype = Object.getPrototypeOf(other) as RoomHandle;
+    const listen = prototype.listen;
+    let changedDocument = false, original: RoomHandle["text"], outgoing: RoomHandle | undefined;
+    t.mock.method(prototype, "listen", function(this: RoomHandle, ev: Parameters<typeof listen>[0]) {
+      outgoing = this;
+      return listen.call(this, {...ev, changed: () => {
+        ev.changed();
+        if (original && !changedDocument && this.text !== original) {
+          changedDocument = true;
+          if (event !== "no editor event") f.note.cm.contentDOM.dispatchEvent(new win.FocusEvent("focus"));
+          if (event === "typing before live") f.note.cm.dispatch({ changes: { from: YAML.length, insert: "mine " } });
+        }
+      }});
+    });
+    f.report(); await f.live();
+    original = outgoing!.text;
+    f.replica.editElsewhere(f.record.id, {body:"replacement"}, {snapshot:true});
+    await until(() => changedDocument, "SDK reported the replacement");
+    await delay(90);
+    assert.deepEqual({live:f.rooms.isLive(f.note.view), pane:f.note.text(), leaves:f.calls("room_leave").length},
+      event === "typing before live" ? {live:false, pane:YAML+"mine "+BODY, leaves:1} :
+        {live:true, pane:YAML+"replacement", leaves:0});
+    assert.equal(outgoing!.text?.toString() ?? "replacement", "replacement");
+    assert.equal((await f.client.get(f.record.id, {include:{body:true}})).body, "replacement");
+  });
+
+for (const reused of [false, true])
+  test("round 5 a peer moves their cursor after the pane " + (reused ? "changes file" : "keeps the file"), async t => {
+    const f = await fixture(t);
+    const other = await f.peerClient();
+    const peer = await f.join(other);
+    const Y = await import("yjs");
+    const position = Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(peer.text!, 2));
+    f.report(); await f.live();
+    if (reused) f.note.view.file = {path:"Folder/another.md"};
+    const dispatch = t.mock.method(f.note.cm, "dispatch");
+    await other.presence.join(f.record.id, {selection:{anchor:position,head:position}});
+    await delay(100);
+    const drawn = !!f.note.cm.dom.querySelector(".cm-roomCaret");
+    const effects = dispatch.mock.calls.length;
+    f.rooms.viewsChanged(); await delay(20);
+    assert.deepEqual({drawn, dispatched:effects>0, remains:!!f.note.cm.dom.querySelector(".cm-roomCaret")},
+      {drawn:!reused, dispatched:!reused, remains:!reused});
+  });
+
+for (const childrenFirst of [true,false])
+  test("round 5 a folder rename when child file paths change " + (childrenFirst ? "before" : "after") + " the vault event", async t => {
+    const f = await fixture(t);
+    f.file.path = "Folder/old/note.md";
+    f.replica.renameElsewhere(f.record.id,"old/note.md");
+    const peer = await f.join(await f.peerClient());
+    const {controller,report} = await attach(t,f);
+    const ack = latch();
+    try {
+      await until(() => controller.isLiveNote(f.note.view), "live before folder move");
+      const callbacks = new Map<string, (file:unknown, oldPath:string) => void>();
+      const plugin = new MdbasePlugin({vault:{on:(name:string,callback:(file:unknown, oldPath:string)=>void) => {
+        callbacks.set(name,callback); return {};
+      }}} as never, {} as never);
+      Object.assign(plugin,{syncController:controller,registerEvent:()=>{},onVaultFolderChange:()=>{}});
+      plugin["registerVaultEvents"]();
+      const {TFolder} = await import("obsidian");
+      const folder = Object.assign(Object.create(TFolder.prototype),{path:"Folder/new"});
+      report.mock.mockImplementation(async () => ack.wait);
+      if (childrenFirst) f.file.path="Folder/new/note.md";
+      callbacks.get("rename")!(folder,"Folder/old");
+      const live = controller.isLiveNote(f.note.view);
+      f.note.cm.dispatch({changes:{from:YAML.length,insert:"moved "}});
+      if (!childrenFirst) f.file.path="Folder/new/note.md";
+      await delay(80);
+      assert.deepEqual({live, peer:peer.text!.toString()}, {live:false,peer:BODY});
+    } finally {ack.release(); controller.stop();}
+  });
+
+test("round 5 controller acknowledges dirty and then clean while a split still has unsaved text", async t => {
+  const f = await fixture(t);
+  const split = editor(t,f.file,f.note.text());
+  f.leaves.push({view:split.view,activeTime:0});
+  const pending=latch(), deliver=latch();
+  f.wire.mock.mockImplementation(async (...args) => {
+    const result = await f.request(...args);
+    if (args[0]==="room_join") {pending.release(); await deliver.wait;}
+    return result;
+  });
+  const {controller,reports} = await attach(t,f);
+  try {
+    await pending.wait;
+    split.cm.dispatch({changes:{from:YAML.length,insert:"unsaved "}});
+    controller.reportFenceSoon();
+    controller.roomViewsChanged();
+    await until(() => reports.length===2 && reports[1][0].dirty, "controller sent the dirty report");
+    deliver.release();
+    await delay(75);
+    controller.reportFenceSoon(false);
+    await until(() => reports.length>=3, "next claim sent");
+    assert.deepEqual({live:controller.isLiveNote(f.note.view),dirty:reports.at(-1)![0].dirty,split:split.text()},
+      {live:false,dirty:true,split:YAML+"unsaved "+BODY});
+  } finally { deliver.release(); controller.stop(); }
 });
 
 test("round 4c edits are disconnected before the Yjs guard and room are released", async (t) => {
