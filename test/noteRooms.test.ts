@@ -298,7 +298,7 @@ test("presence publishes and clears selection, draws and removes a peer's cursor
   const caret = () => f.note.cm.dom.querySelector<HTMLElement>(".cm-roomCaret");
   await until(() => !!caret(), "visible remote caret");
   assert.equal(caret()!.textContent, "", "no name is vouched for by MemoryReplica");
-  assert.ok(caret()!.querySelector(".cm-roomCaretName:empty"), "UI 0.7.7 emits an empty label element");
+  assert.equal(caret()!.querySelector(".cm-roomCaretName"), null);
   assert.match(caret()!.style.getPropertyValue("--room-peer"), /^#[\da-f]{6}$/);
   f.note.cm.dispatch({ selection: { anchor: 1 } });
   await until(() => selection() === null, "YAML selection cleared");
@@ -345,9 +345,9 @@ for (const reason of ["reading", "external rename", "external delete", "stop", "
 
 // Drive the controller's normal daemon connection and its reconnect handlers.
 // Supply only the daemon discovery result and MemoryReplica's missing fence.
-async function attach(t: TestContext, f: Awaited<ReturnType<typeof fixture>>, missing?: string) {
+async function attach(t: TestContext, f: Awaited<ReturnType<typeof fixture>>, missing?: string, firstReport?: () => Promise<void>) {
   const reports: FenceEntry[][] = [];
-  const report = t.mock.method(f.client, "reportFence", async (entries: FenceEntry[]) => { reports.push(entries); });
+  const report = t.mock.method(f.client, "reportFence", async (entries: FenceEntry[]) => { reports.push(entries); if (reports.length === 1) await firstReport?.(); });
   if (missing) {
     const hello = f.client.hello;
     t.mock.getter(f.client, "hello", () => ({ ...hello, features: hello.features.filter(m => m !== missing) }));
@@ -1732,4 +1732,329 @@ test("rename invalidates the file even when the previous report also named its d
     await until(() => controller.isLiveNote(f.note.view), "fresh admission at destination");
     assert.equal(f.calls("room_join").length, 2);
   } finally { ack.release(); controller.stop(); }
+});
+
+test("third review a peer frame on leaf reuse with an equal surviving split", async (t) => {
+  const f = await fixture(t);
+  const peer = await f.join(await f.peerClient());
+  const split = editor(t, f.file, f.note.text());
+  f.leaves.push({ view: split.view, activeTime: 0 });
+  const handles = t.mock.method(Object.getPrototypeOf(peer) as RoomHandle, "listen");
+  f.report();
+  await f.live();
+  // The old leaf has another file. The layout notification follows the room frame.
+  Object.assign(f.note.view, editor(t, { path: "Folder/new.md" }, "other file").view);
+  const outgoing = handles.mock.calls[0].this as RoomHandle;
+  let editing = false, nestedInstall = false;
+  outgoing.text!.doc!.on("beforeAllTransactions", () => { editing = true; });
+  outgoing.text!.doc!.on("afterAllTransactions", () => { editing = false; });
+  split.cm.dispatch({effects:StateEffect.appendConfig.of(EditorView.updateListener.of(update => {
+    if (editing && update.transactions.some(tr => tr.reconfigured)) nestedInstall = true;
+  }))});
+  peer.text!.insert(0, "remote ");
+  await until(() => f.calls("room_leave").length === 1 || f.rooms.isLive(split.view), "reuse observed");
+  assert.equal(nestedInstall, false, "no binding installed in the Yjs update");
+  assert.equal(f.rooms.isLive(split.view), false);
+  assert.deepEqual([split.text(), f.note.view.getViewData()], [YAML + BODY, "other file"]);
+  await peer.flush();
+  const old = split.text(), next = YAML + "remote " + BODY;
+  assert.deepEqual(f.fence.apply({path:"note.md", base:hashText(old), expected:hashText(next),
+    edits:[[YAML.length,YAML.length,"remote "]]}), {outcome:"applied"});
+  split.save(); f.report();
+  await until(() => f.rooms.isLive(split.view), "surviving pane admitted normally");
+  assert.deepEqual([split.text(), peer.text!.toString(), f.replica.allRecords[0].body], [next,"remote "+BODY,"remote "+BODY]);
+});
+
+for (const filter of [true, false])
+  test("third review file identity changes after transaction construction, filters " + filter, async (t) => {
+    const f = await fixture(t);
+    const peer = await f.join(await f.peerClient());
+    const listens = t.mock.method(Object.getPrototypeOf(peer) as RoomHandle, "listen");
+    f.report();
+    await f.live();
+    const outgoing = listens.mock.calls[0].this as RoomHandle;
+    try {
+      // Host dispatch may accept a Transaction. Its state has already run all extenders.
+      const next = f.note.cm.state.update({
+        changes: { from: 0, to: f.note.cm.state.doc.length, insert: "second file" },
+        filter,
+        userEvent: "set",
+      });
+      f.note.view.file = { path: "Folder/b.md" };
+      f.note.cm.dispatch(next);
+      await delay(60);
+      await peer.flush();
+      assert.deepEqual(
+        {
+          pane: f.note.text(),
+          oldRoom: peer.text!.toString(),
+          oldRecord: f.replica.allRecords[0].body,
+          leaves: f.calls("room_leave").length,
+        },
+        { pane: "second file", oldRoom: BODY, oldRecord: BODY, leaves: 1 },
+      );
+    } finally {
+      outgoing.close();
+    }
+  });
+
+for (const event of ["source", "rename", "delete"])
+  test("third review event after stop starts waiting: " + event, async (t) => {
+    const f = await fixture(t, { confirmDelayMs: null });
+    const { controller } = await attach(t, f);
+    await until(() => controller.isLiveNote(f.note.view), "bound before shutdown");
+    f.note.cm.dispatch({ changes: { from: YAML.length, insert: "A" } });
+    f.note.save();
+    f.leaves.length = 0;
+    controller.roomViewsChanged();
+    await until(() => f.calls("submit").length === 1, "flush sent");
+    controller.stop();
+    try {
+      if (event === "source") {
+        f.leaves.push({ view: f.note.view, activeTime: 2 });
+        controller.roomViewsChanged(f.note.cm);
+        f.note.cm.dispatch({ changes: { from: YAML.length, insert: "B" } });
+      } else if (event === "rename") {
+        f.file.path = "Folder/else.md";
+        controller.reportRename(f.file);
+      } else controller.reportDelete(f.file);
+      await until(() => f.calls("room_leave").length === 1, "retiring flush ended at event", 400);
+    } finally {
+      f.replica.confirmAll();
+    }
+  });
+
+for (const when of ["before bind", "after bind"])
+  test("third review concurrent confirmed peer and local insert " + when, async (t) => {
+    const f = await fixture(t);
+    const peer = await f.join(await f.peerClient());
+    const rule = fileRule(t, f);
+    const sampled = latch(),
+      release = latch();
+    const get = f.client.get.bind(f.client);
+    let reads = 0;
+    t.mock.method(f.client, "get", async (...args: Parameters<typeof get>) => {
+      const answer = await get(...args);
+      if (++reads === 2 && when === "before bind") {
+        sampled.release();
+        await release.wait;
+      }
+      return answer;
+    });
+    f.report();
+    try {
+      if (when === "before bind") await sampled.wait;
+      else await f.live();
+      peer.text!.insert(peer.text!.length, "!");
+      await peer.flush();
+      assert.equal(f.replica.allRecords[0].body, BODY + "!");
+      if (when === "after bind") await until(() => f.note.text() === YAML + BODY + "!", "peer rendered");
+      f.note.cm.dispatch({ changes: { from: f.note.cm.state.doc.length, insert: "!" } });
+      f.rooms.viewsChanged();
+      f.note.save();
+      rule.file = f.note.text();
+      release.release();
+      if (when === "before bind") {
+        await until(() => f.calls("room_leave").length === 1, "unbound admission closed");
+        await delay(20);
+        rule.reported(f.fence.report());
+        assert.equal(rule.result, "equal");
+      } else {
+        await until(() => peer.text!.toString() === BODY + "!!", "both insertions reached peer");
+        await peer.flush();
+      }
+      const suffix = when === "before bind" ? "!" : "!!";
+      assert.deepEqual([f.note.text(), f.replica.allRecords[0].body], [YAML + BODY + suffix, BODY + suffix]);
+    } finally {
+      release.release();
+    }
+  });
+
+test("third review pre-delete report admits the old pane to a replacement record", async (t) => {
+  const f = await fixture(t);
+  const { controller, report } = await attach(t, f);
+  const old = latch(),
+    next = latch(),
+    issued = latch();
+  try {
+    await until(() => controller.isLiveNote(f.note.view), "original bound");
+    report.mock.mockImplementationOnce(async () => {
+      issued.release();
+      await old.wait;
+    });
+    report.mock.mockImplementation(async () => next.wait);
+    controller.afterSave();
+    await issued.wait;
+    f.replica.deleteElsewhere(f.record.id);
+    controller.reportDelete(f.file);
+    assert.equal(controller.isLiveNote(f.note.view), false);
+    const replacement = f.replica.seed({ path: "note.md", body: BODY });
+    const peer = await f.join(await f.peerClient(), replacement.id);
+    old.release();
+    await delay(90);
+    const bound = controller.isLiveNote(f.note.view);
+    f.note.cm.dispatch({ changes: { from: YAML.length, insert: "old pane " } });
+    await delay(50);
+    await peer.flush();
+    const actual = {
+      oldPaneBound: bound,
+      newRoom: peer.text!.toString(),
+      newRecord: (await f.client.get(replacement.id, { include: { body: true } })).body,
+    };
+    assert.deepEqual(actual, { oldPaneBound: false, newRoom: BODY, newRecord: BODY });
+  } finally {
+    next.release();
+    old.release();
+    controller.stop();
+  }
+});
+
+for (const when of ["before bind", "after bind"])
+  test("third review deliberate deletion and an independent append " + when, async (t) => {
+    const f = await fixture(t);
+    const peer = await f.join(await f.peerClient());
+    const rule = fileRule(t, f);
+    const sampled = latch(),
+      release = latch();
+    const get = f.client.get.bind(f.client);
+    let count = 0;
+    t.mock.method(f.client, "get", async (...args: Parameters<typeof get>) => {
+      const result = await get(...args);
+      if (++count === 2 && when === "before bind") {
+        sampled.release();
+        await release.wait;
+      }
+      return result;
+    });
+    f.report();
+    try {
+      if (when === "before bind") await sampled.wait;
+      else await f.live();
+      peer.text!.insert(peer.text!.length, " remote");
+      await peer.flush();
+      if (when === "after bind") await until(() => f.note.text().endsWith(". remote"), "remote rendered");
+      const at = YAML.length + BODY.length - 1;
+      assert.equal(f.note.text()[at], ".");
+      f.note.cm.dispatch({ changes: { from: at, to: at + 1 } });
+      f.rooms.viewsChanged();
+      f.note.save();
+      rule.file = f.note.text();
+      release.release();
+      if (when === "before bind") {
+        await until(() => f.calls("room_leave").length === 1, "admission abandoned");
+        await delay(30);
+        rule.reported(f.fence.report());
+        assert.equal(rule.result, "hold", "concurrent append and deliberate file deletion conflict");
+      } else {
+        await until(() => peer.text!.toString() === "A note remote", "deletion crossed room");
+        await peer.flush();
+      }
+      assert.deepEqual(
+        { file: rule.file, record: f.replica.allRecords[0].body },
+        when === "before bind" ? {file: YAML + "A note", record: BODY + " remote"} : { file: YAML + "A note remote", record: "A note remote" },
+      );
+    } finally {
+      release.release();
+    }
+  });
+
+test("third review refusal during first successful report loading the manager", async (t) => {
+  const f = await fixture(t);
+  const denied = latch(),
+    freeze = latch(),
+    second = latch();
+  const replies: string[] = [];
+  const { controller, report } = await attach(t, f, undefined, async () => {
+    await denied.wait;
+    replies.push("refused");
+    throw Error("first report refused");
+  });
+  try {
+    report.mock.mockImplementationOnce(() => {
+      replies.push("succeeded");
+      queueMicrotask(() => denied.release());
+      second.release();
+      return Promise.resolve();
+    });
+    report.mock.mockImplementation(async () => freeze.wait);
+    controller.reportFenceSoon();
+    await second.wait;
+    await delay(90);
+    assert.deepEqual(replies, ["succeeded", "refused"]);
+    assert.deepEqual(
+      { joins: f.calls("room_join").length, bound: controller.isLiveNote(f.note.view) },
+      { joins: 0, bound: false },
+      "last answered report on this connection was a refusal",
+    );
+  } finally {
+    controller.stop();
+    freeze.release();
+    denied.release();
+  }
+});
+
+test("third review remote transaction reaches a leaf whose identity changes during dispatch", async (t) => {
+  const f = await fixture(t);
+  const peer = await f.join(await f.peerClient());
+  f.report();
+  await f.live();
+  // Known synthetic order: only an extender or filter can switch identity between shows()
+  // and application of this synchronous dispatch. Verify that native extensions never do so.
+  // New file has the same initial document. Switch host identity during resolution of
+  // a real SDK/UI-initiated remote change, before CodeMirror installs its new state.
+  f.note.cm.dispatch({
+    effects: StateEffect.appendConfig.of(
+      EditorState.transactionExtender.of((tr) => {
+        if (tr.docChanged && tr.annotation(Transaction.remote)) f.note.view.file = { path: "Folder/b.md" };
+        return null;
+      }),
+    ),
+  });
+  peer.text!.insert(0, "from A ");
+  await until(() => f.note.view.file?.path === "Folder/b.md", "host changed file during the remote transaction");
+  await delay(30);
+  assert.deepEqual(
+    { file: f.note.view.file!.path, buffer: f.note.text() },
+    { file: "Folder/b.md", buffer: YAML + "from A " + BODY },
+  );
+});
+
+
+test("an empty visible room range follows the CRLF text before it", t => {
+  const doc = new Doc(), text = doc.getText("body");
+  const hidden = "header\r\n";
+  text.insert(0, hidden);
+  const cm = new EditorView({ doc: "", extensions: [roomBinding(text, {textFrom: () => hidden.length})], parent:document.body });
+  t.after(() => cm.destroy());
+  cm.dispatch({changes:{from:0,insert:"line\n"}});
+  assert.equal(text.toString(), hidden + "line\r\n");
+});
+
+for (const result of ["success", "refusal"]) test("unrelated note keeps typing across a vault rename and late " + result, async t => {
+  const f = await fixture(t);
+  const peer = await f.join(await f.peerClient());
+  const file = {path:"Folder/sub/other.md"};
+  f.replica.seed({path:"sub/other.md",body:"other"});
+  const other = editor(t, file, "other");
+  f.leaves.push({view:other.view,activeTime:0});
+  const {controller,report} = await attach(t,f);
+  const old = latch(), issued = latch(), next = latch();
+  try {
+    await until(() => controller.isLiveNote(other.view) && controller.isLiveNote(f.note.view), "two bound notes");
+    report.mock.mockImplementationOnce(async () => {
+      issued.release(); await old.wait;
+      if (result === "refusal") throw Error("refused");
+    });
+    controller.afterSave(); await issued.wait;
+    report.mock.mockImplementation(async () => next.wait);
+    file.path = "Folder/moved/other.md";
+    controller.reportRename({path:"Folder/moved"});
+    assert.equal(controller.isLiveNote(other.view), false);
+    assert.ok(controller.isLiveNote(f.note.view));
+    f.note.cm.dispatch({changes:{from:YAML.length,insert:"kept "}});
+    await until(() => peer.text!.toString() === "kept " + BODY,"unrelated pane remained writable");
+    old.release(); await delay(40);
+    assert.equal(controller.isLiveNote(other.view), false);
+    assert.equal(controller.isLiveNote(f.note.view), result === "success");
+  } finally { old.release(); next.release(); controller.stop(); }
 });
