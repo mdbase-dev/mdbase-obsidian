@@ -290,6 +290,28 @@ function peerCaret(view: EditorView, label: string) {
   return Array.from(view.contentDOM.querySelectorAll("[aria-hidden=true]")).find(el => el.textContent === label);
 }
 
+test("a peer sees the existing body caret when the focused pane joins", async t => {
+  const f = await fixture(t);
+  const other = await f.peerClient();
+  const peer = await f.join(other);
+  let peers: Peer[] = [];
+  t.after(other.presence.subscribe(f.record.id, value => { peers = value; }));
+  f.note.cm.focus();
+  f.note.cm.dispatch({ selection: { anchor: YAML.length + 2 } });
+  f.report(); await f.live();
+
+  const y = await import("yjs");
+  const selection = () => (peers[0]?.state as { selection?: { anchor: object; head: object } })?.selection;
+  await until(() => !!selection(), "peer received the caret without another selection change");
+  for (const position of [selection()!.anchor, selection()!.head]) {
+    const absolute = y.createAbsolutePositionFromRelativePosition(y.createRelativePositionFromJSON(position), peer.text!.doc!);
+    assert.equal(absolute?.type, peer.text);
+    assert.equal(absolute.index, 2);
+  }
+  f.rooms.stop();
+  await until(() => !peers.length, "starting caret removed on departure");
+});
+
 test("presence publishes and clears selection, draws and removes a peer's cursor", async t => {
   const f = await fixture(t);
   f.note.cm.focus();
