@@ -2170,7 +2170,7 @@ test("round 4b a claims-only report overtaking a slow layout report preserves it
   } finally { pending.release(); controller.stop(); }
 });
 
-for (const stage of ["first", "final"]) test("independent review a slow " + stage + " read outlives the confirmation that makes the note eligible", async t => {
+for (const stage of ["first", "final"]) for (const late of ["answer", "error"]) test("independent review a slow " + stage + " read outlives the confirmation that makes the note eligible: " + late, async t => {
   const f = await fixture(t);
   const desired = BODY + " saved";
   f.note.cm.dispatch({changes:{from:f.note.cm.state.doc.length,insert:" saved"}});
@@ -2182,7 +2182,7 @@ for (const stage of ["first", "final"]) test("independent review a slow " + stag
   t.mock.method(f.client, "get", async (...args: Parameters<typeof get>) => {
     if (stage === "final" && reads === 1) f.replica.editElsewhere(f.record.id, {body: BODY});
     const record = await get(...args);
-    if (++reads === (stage === "first" ? 1 : 2)) { stale.release(); await deliver.wait; }
+    if (++reads === (stage === "first" ? 1 : 2)) { stale.release(); await deliver.wait; if (late === "error") throw Error("superseded read"); }
     return record;
   });
   const {controller, reports} = await attach(t, f);
@@ -2190,7 +2190,9 @@ for (const stage of ["first", "final"]) test("independent review a slow " + stag
     await stale.wait;
     f.replica.editElsewhere(f.record.id, {body: desired});
     await until(() => reports.length >= 2, "the matching confirmation got a successful report");
-    await delay(30);
+    await until(() => controller.isLiveNote(f.note.view), "new read bound the pane while the stale read was held");
+    assert.equal(f.calls("room_join").length, 1);
+    assert.equal(f.calls("presence_join").length, 1);
     deliver.release();
     await delay(750);
     const idle = controller.isLiveNote(f.note.view);
@@ -2421,6 +2423,8 @@ for (const separator of ["\r\n","\n"]) test("independent review first line break
   f.note.view.lastSavedData = saved;
   f.leaves.length = 0; f.rooms.viewsChanged();
   await until(() => f.calls("room_leave").length === 1 && f.replica.allRecords[0].body.endsWith("second paragraph"), "checkpoint and leave");
+  await until(() => !f.replica.allRecords[0].pending && !f.client.ledger.getSnapshot().pending.length, "checkpoint confirmed before reopening");
+  assert.equal(saved, head + BODY + separator + "second paragraph");
   f.leaves.push({view:f.note.view,activeTime:1});
   const reads = f.calls("get").length;
   f.report(); await until(() => f.calls("get").length > reads,"fresh read on reopen");
@@ -2490,3 +2494,66 @@ for (const event of ["rename", "delete", "folder rename", "refused report", "end
     } finally { controller.stop(); }
   });
 }
+
+test("round 4c a Yjs transaction can end membership before deferred editor cleanup", async t => {
+  const f = await fixture(t);
+  const peer = await f.join(await f.peerClient());
+  const handles = t.mock.method(Object.getPrototypeOf(peer) as RoomHandle, "listen");
+  f.report(); await f.live();
+  const room = handles.mock.calls[0].this as RoomHandle;
+  const close = t.mock.method(room, "close");
+  const dispatch = t.mock.method(f.note.cm, "dispatch");
+  room.text!.doc!.transact(() => {
+    f.rooms.stop();
+    assert.equal(close.mock.callCount(), 1);
+    assert.equal(f.rooms.isLive(f.note.view), false);
+    assert.equal(dispatch.mock.callCount(), 0);
+  });
+  await Promise.resolve();
+  assert.equal(dispatch.mock.callCount(), 1);
+});
+
+test("round 4c selection, blur and focus stop publishing before the departed extension is removed", async t => {
+  const f = await fixture(t);
+  f.note.cm.focus();
+  f.report(); await f.live();
+  const publish = t.mock.method(f.client.presence, "update");
+  const focus = () => {
+    f.note.cm.contentDOM.dispatchEvent(new win.FocusEvent("blur"));
+    f.note.cm.contentDOM.dispatchEvent(new win.FocusEvent("focus"));
+  };
+  focus();
+  assert.ok(publish.mock.callCount() >= 2, "live focus and blur publish selection");
+  f.rooms.stop();
+  const count = publish.mock.callCount();
+  f.note.cm.dispatch({selection:{anchor:YAML.length + 1}});
+  focus();
+  assert.equal(publish.mock.callCount(), count);
+});
+
+test("round 4c a dirty split reported during a read invalidates that admission", async t => {
+  const f = await fixture(t);
+  const split = editor(t, f.file, f.note.text());
+  f.leaves.push({view:split.view, activeTime:0});
+  const issued = latch(), deliver = latch();
+  const get = f.client.get.bind(f.client);
+  t.mock.method(f.client, "get", async (...args: Parameters<typeof get>) => {
+    const reply = await get(...args);
+    issued.release();
+    await deliver.wait;
+    return reply;
+  });
+  try {
+    f.report();
+    await issued.wait;
+    split.view.dirty = true;
+    f.report();
+    deliver.release();
+    await delay(80);
+    assert.equal(f.calls("room_join").length, 0);
+    split.view.dirty = false;
+    f.report();
+    await f.live();
+    assert.equal(f.calls("room_join").length, 1);
+  } finally { deliver.release(); }
+});
