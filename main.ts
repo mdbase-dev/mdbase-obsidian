@@ -1,3 +1,4 @@
+import { EditorView } from "@codemirror/view";
 import { RECOVERY_EXTENSION } from "./src/sync/recoveryFile";
 import { plural, t } from "@lingui/core/macro";
 import { activateLanguage } from "./src/i18n/runtime";
@@ -122,6 +123,7 @@ export default class MdbasePlugin extends Plugin {
   private sortedIssuesCache: MdbaseIssue[] | null = null;
   private statusBarEl: HTMLElement | undefined;
   private ribbonEl: HTMLElement | undefined;
+  private roomStatusEl?: HTMLElement;
   private noteStatusEl: HTMLElement;
   private noteStatusVersion = 0;
   private recordCache: Map<string, CollectionRecord> | null = null;
@@ -268,11 +270,19 @@ export default class MdbasePlugin extends Plugin {
     this.registerVaultEvents();
     this.register(this.syncController.subscribe(() => this.updateStatusBar()));
     this.register(() => this.syncController.stop());
-    const reportOpenNotes = () => this.syncController.reportFenceSoon();
+    const reportOpenNotes = () => {
+      this.syncController.reportFenceSoon();
+      // Obsidian can emit editor-change inside a CodeMirror update.
+      this.syncController.roomViewsChanged();
+    };
+    this.registerEditorExtension(EditorView.domEventHandlers({
+      focus: (_event, cm) => this.syncController.roomViewsChanged(cm),
+    }));
+    this.registerEvent(this.app.vault.on("rename", () => this.syncController.reportRename()));
     this.registerEvent(this.app.workspace.on("layout-change", reportOpenNotes));
     this.registerEvent(this.app.workspace.on("file-open", reportOpenNotes));
     this.registerEvent(this.app.workspace.on("editor-change", reportOpenNotes));
-    this.registerEvent(this.app.vault.on("modify", reportOpenNotes));
+    this.registerEvent(this.app.vault.on("modify", () => this.syncController.afterSave()));
     this.registerDomEvent(window, "focus", () => void this.syncController.refresh());
 
     this.registerEvent(
@@ -285,7 +295,7 @@ export default class MdbasePlugin extends Plugin {
 
     this.registerEvent(this.app.workspace.on("active-leaf-change", () => {
       reportOpenNotes();
-      void this.updateNoteStatus();
+      this.updateStatusBar();
     }));
     this.registerEvent(this.app.metadataCache.on("changed", (file) => {
       if (file.path === this.app.workspace.getActiveFile()?.path) void this.updateNoteStatus();
@@ -637,6 +647,11 @@ export default class MdbasePlugin extends Plugin {
       this.statusBarEl.setAttr("title", summary.detail);
       this.statusBarEl.setAttr("data-tone", summary.tone);
     }
+    if (this.syncController.isLiveNote(this.app.workspace.getActiveViewOfType(MarkdownView))) {
+      this.roomStatusEl ??= this.addStatusBarItem();
+      this.roomStatusEl.setText(t`Live note`);
+      this.roomStatusEl.show();
+    } else this.roomStatusEl?.hide();
     if (this.noteStatusEl) void this.updateNoteStatus();
   }
 
