@@ -65,8 +65,8 @@ interface Note {
   before: Text;
   id?: string;
   handle?: RoomHandle;
-  bound?: { text: RoomText; active: () => boolean; unwatch: () => void };
-  admission?: "checking" | "admitted";
+  bound?: { text: RoomText; active: () => boolean; detach: () => void };
+  admission?: symbol | "admitted";
   off?: () => void;
   peers: RoomPeer[];
 }
@@ -92,18 +92,27 @@ export class NoteRooms {
     this.viewsChanged();
     if (!admit || !entries.length || !supportsFileRooms(this.client)) return;
     const { grant, status } = this.client.hello;
-    if (grant.role === "viewer" || !grant.capabilities.includes("records.edit") || status.incidents.some(i => i.kind === "read_only")) return;
+    const mayEdit = grant.role !== "viewer" && grant.capabilities.includes("records.edit") &&
+      !status.incidents.some(i => i.kind === "read_only");
     const groups = this.fence.viewsByPath();
     for (const entry of entries) {
       const views = groups.get(entry.path);
-      if (!views || entry.dirty) continue;
+      if (!views) continue;
       const view = this.fence.answeringView(views);
       const cm = view.editor.cm;
       const file = view.file;
-      if (!file || !cm || view.getMode() !== "source" || this.notes.has(file) || this.fence.dirty(view)) continue;
-      const note: Note = { file, view, cm, before: cm.state.doc, peers: [] };
+      if (!file) continue;
+      const existing = this.notes.get(file);
+      // Only a read needs restarting. A pending join still has a fresh ID
+      // read ahead of it, and an admitted room already owns its pane.
+      if (existing && typeof existing.admission !== "symbol") continue;
+      if (!mayEdit || entry.dirty || !cm || view.getMode() !== "source" || this.fence.dirty(view)) {
+        if (existing) this.leave(existing);
+        continue;
+      }
+      const note = existing ?? { file, view, cm, before: cm.state.doc, peers: [] };
       this.notes.set(file, note);
-      void this.join(note, entry.path);
+      void this.read(note, existing?.id ?? { path: entry.path });
     }
   }
 
@@ -116,16 +125,9 @@ export class NoteRooms {
     return n.view.file === n.file && n.view.editor.cm === n.cm && n.view.getMode() === "source";
   }
 
-  private async join(n: Note, path: string): Promise<void> {
+  private async join(n: Note, id: string): Promise<void> {
     try {
-      const record = await this.client.get({ path }, { include: { body: true } });
-      if (this.notes.get(n.file) !== n) return;
-      n.id = record.id;
-      if (!this.eligible(n, record)) {
-        this.leave(n);
-        return;
-      }
-      const room = await joinRoom(this.client, record.id);
+      const room = await joinRoom(this.client, id);
       // Drain queued resets and ends before mounting anything in the editor.
       room.listen({
         changed: () => {
@@ -151,7 +153,8 @@ export class NoteRooms {
         this.heldPath(n.file) !== record.path ||
         !this.showsNote(n) || n.cm.state.doc !== n.before || this.fence.dirty(n.view)) return false;
     const source = Text.of(n.view.getViewData().split("\n"));
-    return source.sliceString(bodyFrom(source)) === record.body;
+    return source.sliceString(bodyFrom(source)) === record.body &&
+      n.before.sliceString(bodyFrom(n.before)) === record.body.replace(/\r\n?/g, "\n");
   }
 
   private live(n: Note): void {
@@ -159,30 +162,39 @@ export class NoteRooms {
     if (this.notes.get(n.file) !== n) return;
     if (!room.writer || this.heldPath(n.file) === null) { this.leave(n); return; }
     if (n.bound && room.status === "live" && n.bound.text === room.text) return;
-    if (n.bound) this.detach(n);
+    if (n.bound) {
+      n.bound.detach();
+      if (n.off) this.client.presence.update(n.id!, { selection: null });
+      this.changed();
+    }
     if (!this.showsNote(n) || n.cm.state.doc !== n.before) { this.leave(n); return; }
     if (room.status !== "live" || !room.text) return;
     if (n.admission !== "admitted") {
-      if (!n.admission) void this.admit(n);
+      if (!n.admission) void this.read(n, n.id!);
       return;
     }
     this.bind(n);
   }
 
-  // Recheck changes since the path read. The pane is editable while this reply
-  // is in flight. A change abandons admission and the daemon compares the saved
-  // file after departure, capturing it or holding concurrent changes.
-  private async admit(n: Note): Promise<void> {
-    n.admission = "checking";
+  // Read by path before joining, then by ID when live. Typing abandons the
+  // attempt; the daemon captures the saved file or holds concurrent changes.
+  private async read(n: Note, target: string | { path: string }): Promise<void> {
+    const attempt = n.admission = Symbol();
     try {
-      const record = await this.client.get(n.id!, { include: { body: true } });
-      if (this.notes.get(n.file) !== n) return;
-      if (!this.eligible(n, record) || n.handle!.status !== "live") {
+      const record = await this.client.get(target, { include: { body: true } });
+      if (n.admission !== attempt || this.notes.get(n.file) !== n) return;
+      if (!this.eligible(n, record) || (n.handle && n.handle.status !== "live")) {
         this.leave(n);
         return;
       }
+      if (!n.handle) {
+        n.id = record.id;
+        n.admission = undefined;
+        void this.join(n, record.id);
+        return;
+      }
     } catch {
-      this.leave(n);
+      if (n.admission === attempt) this.leave(n);
       return;
     }
     if (this.client.hello.features.includes("presence-v1")) {
@@ -208,7 +220,7 @@ export class NoteRooms {
     } };
     if (!roomTextFits(doc, from, text)) { this.leave(n); return; }
     const publish = (selection: RoomSelection | null) => {
-      if (n.off) this.client.presence.update(n.id!, { selection: selection as PlainValue });
+      if (n.off && shows()) this.client.presence.update(n.id!, { selection: selection as PlainValue });
     };
     let current: RoomSelection | null = null;
     let stopped = false;
@@ -242,20 +254,23 @@ export class NoteRooms {
     const shown = showRoomText(cm.state, text, range);
     const ydoc = text.doc!;
     ydoc.on("beforeObserverCalls", guard);
-    n.bound = { text, active: () => !stopped && this.showsNote(n) && !!cm.plugin(plugin), unwatch: () => ydoc.off("beforeObserverCalls", guard) };
+    n.bound = {
+      text, active: () => !stopped && this.showsNote(n) && !!cm.plugin(plugin),
+      detach: () => {
+        stopped = true;
+        n.bound = undefined;
+        ydoc.off("beforeObserverCalls", guard);
+        // A path or room event can arrive within an editor update. A new
+        // binding can also occupy this compartment before cleanup runs.
+        queueMicrotask(() => {
+          if (mode.get(cm.state) === extension) cm.dispatch({ effects: mode.reconfigure([]) });
+        });
+      },
+    };
     cm.dispatch({ ...shown, selection: cm.state.selection.map(cm.state.changes(shown.changes)),
       effects: [mode.get(cm.state) === undefined ? StateEffect.appendConfig.of(mode.of(extension)) : mode.reconfigure(extension),
         showRoomPeers.of(n.peers)] });
     if (!cm.plugin(plugin)) { this.leave(n); return; }
-    this.changed();
-  }
-
-  private detach(n: Note): void {
-    if (!n.bound) return;
-    n.bound.unwatch();
-    n.bound = undefined;
-    if (mode.get(n.cm.state) !== undefined) n.cm.dispatch({ effects: mode.reconfigure([]) });
-    if (n.off) this.client.presence.update(n.id!, { selection: null });
     this.changed();
   }
 
@@ -274,9 +289,11 @@ export class NoteRooms {
   private leave(n: Note): void {
     if (this.notes.get(n.file) !== n) return;
     this.notes.delete(n.file);
-    this.detach(n);
+    const bound = n.bound;
+    bound?.detach();
     if (n.off) { n.off(); void this.client.presence.leave(n.id!); }
     if (n.handle) { n.handle.close(); this.afterLeave(); }
+    if (bound) this.changed();
   }
 
   stop(): void {

@@ -458,7 +458,7 @@ export class SyncController {
           }));
           this.rooms = new NoteRooms(client, fence, () => {
             for (const listener of this.listeners) listener();
-          }, () => { if (this.client === client) this.reportFenceSoon(false); });
+          }, () => { if (this.client === client && supportsFileRooms(client)) this.reportFenceSoon(false); });
         }
         this.reporting = undefined;
         this.rooms.reported(entries, report.admit);
@@ -477,18 +477,14 @@ export class SyncController {
         this.set({ link: state === "open" ? "open" : state === "reconnecting" ? "connecting" : "failed" });
         if (state === "open") void this.reportFence();
       };
-      const offLink = client.onLink(onLink);
       this.clientStops.push(
+        client.onLink(onLink),
         client.onStatus((live) => {
           if (this.reportsRooms() && live.confirmedThrough !== this.snapshotValue.live?.confirmedThrough) this.reportFenceSoon();
           this.set({ live });
         }),
         client.onHolds((holds) => this.set({ holds: holds.map(heldFile) })),
         client.onConflicts((entries) => void this.showMerged(client, entries)),
-        () => {
-          offLink();
-          client.close();
-        },
       );
       onLink(client.link); // onLink only subscribes to later transitions.
       void client.listConflicts().then((entries) => this.showMerged(client, entries), () => undefined);
@@ -516,10 +512,12 @@ export class SyncController {
     this.reporting = undefined;
     this.clearFenceTimer();
     this.clearSaveReport();
+    const client = this.client;
     this.client = null;
     this.rooms?.stop();
     this.rooms = undefined;
     for (const stop of this.clientStops.splice(0)) stop();
+    client?.close();
     this.clientFor = null;
     this.reportOpenNotes = null;
     if (this.snapshotValue.link !== "off" && this.snapshotValue.link !== "declined") this.set({ link: "off", live: null, merged: [] });
