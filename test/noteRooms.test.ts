@@ -126,7 +126,7 @@ function fileRule(t: TestContext, f: Awaited<ReturnType<typeof fixture>>, observ
     }, () => f.replica.hold(f.record.id), () => f.replica.allRecords[0].pending ? null : f.replica.allRecords[0].confirmedSeq);
   t.after(observer.onPush("room_entry", payload => {
     const body = payload instanceof Map ? (payload as Map<unknown, unknown>).get(3) : undefined;
-    rule.confirmed(typeof body === "string" ? body : f.replica.allRecords[0].body);
+    rule.confirmed(typeof body === "string" ? body : undefined);
   }));
   const request = f.session.request.bind(f.session);
   t.mock.method(f.session, "request", async (...args: Parameters<typeof request>) => {
@@ -1326,7 +1326,7 @@ test("a plain save after the room closes is captured after the wait with the pat
 test("file rule compares once after a release or a clean report matching the saved file", () => {
   for (const [file, record, prior, expected] of [
     ["new", "new", "", "equal"], ["past", "other", "past", "write"], ["base x", "base bx", "", "write"],
-    ["replacement", "base", "", "capture"], ["bas", "base", "", "capture"], ["base abc", "base ac", "", "capture"], ["mine", "theirs", "other", "hold"],
+    ["replacement", "base", "", "capture"], ["bas", "base", "", "capture"], ["base abc", "base ac", "", "hold"], ["mine", "theirs", "other", "hold"],
   ]) {
     let captures = 0, holds = 0;
     const rule = new RoomFileRule("note.md", YAML + file, "base", () => record, () => { captures++; }, () => { holds++; });
@@ -1810,6 +1810,22 @@ test("peer checkpoints inside the room wait after the tab releases its path", as
   } finally { checkpoint.release(); }
 });
 
+test("a header-only SDK confirmation preserves the pending file deletion", async t => {
+  const f = await fixture(t, {}, "AB", "");
+  const rule = fileRule(t, f);
+  const handle = await f.join(f.client);
+  rule.file = "A";
+  const delivered = latch();
+  t.after(f.session.onPush("room_entry", () => delivered.release()));
+  f.replica.editElsewhere(f.record.id, { frontmatter: { title: "renamed heading" } });
+  await delivered.wait;
+  handle.close();
+  await until(() => f.calls("room_leave").length === 1, "room released");
+  rule.reported([]);
+  rule.advance(15_000);
+  assert.deepEqual([rule.result, rule.file, f.replica.allRecords[0].body], ["capture", "A", "A"]);
+});
+
 test("the daemon retries a stale conditional file decision against the new revision", () => {
   let record = "base", revision = 1, attempts = 0;
   const rule = new RoomFileRule("note.md", "base!", "base", () => record, (body, expected) => {
@@ -1821,7 +1837,7 @@ test("the daemon retries a stale conditional file decision against the new revis
   }, () => assert.fail("unexpected hold"), () => revision);
   rule.reported([]);
   rule.advance(14_999); assert.equal(attempts, 0);
-  rule.advance(1); assert.equal(attempts, 1); assert.equal(rule.result, undefined);
+  rule.advance(1); assert.equal(attempts, 1); assert.equal(rule.result, "equal");
   rule.confirmed(record);
   assert.equal(rule.result, "equal"); assert.equal(record, "base!"); assert.equal(attempts, 1);
 });

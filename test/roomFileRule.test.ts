@@ -131,3 +131,30 @@ test("combined header and merged body exceed the synced-record limit", () => {
   f.rule.reported([]); f.rule.advance(15_000);
   assert.deepEqual([f.holds, f.captures], [1, []]);
 });
+
+test("a proved insertion can continue on the file side", () => {
+  const f = handoff("base"); f.confirm("base ac"); f.rule.file = "base abc"; f.rule.reported([]); f.rule.advance(15_000);
+  assert.deepEqual(f.captures, ["base abc"]); f.settle(true); assert.equal(f.record, f.rule.file);
+});
+
+test("reopening after confirmation keeps the new ancestor and reserves a fresh wait", () => {
+  const f = handoff("left\nanchor\nright");
+  f.confirm("left\nanchor\nt"); // Peer deletion and independent file insertion.
+  f.rule.file = "left+\nanchor\nright"; f.rule.left(); f.clean(); f.rule.advance(15_000);
+  assert.deepEqual(f.captures, ["left+\nanchor\nt"]);
+  f.rule.reported([{ path: "note.md", dirty: true, buffer: hashText(f.rule.file) }]);
+  f.settle(true);
+  assert.equal(f.rule.file, "left+\nanchor\nright");
+  f.rule.file = "left++\nanchor\nright";
+  f.rule.restart(); f.rule.advance(14_999); assert.equal(f.captures.length, 1);
+  f.rule.advance(1); assert.deepEqual(f.captures, ["left+\nanchor\nt", "left++\nanchor\nt"]);
+  f.settle(true); assert.equal(f.record, f.rule.file);
+});
+
+test("changing line endings on the daemon's 32,768-line checklist exhausts alignment work", () => {
+  const base = "- [ ] a checklist item\n".repeat(32_768);
+  const f = handoff(base);
+  f.confirm(base.replace("[ ]", "[x]"));
+  f.rule.file = base.replace(/\n/g, "\r\n"); f.rule.reported([]); f.rule.advance(15_000);
+  assert.deepEqual([f.holds, f.captures], [1, []]);
+});
