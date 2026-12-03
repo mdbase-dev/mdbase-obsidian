@@ -1077,3 +1077,73 @@ for (const stage of ["admission", "flush", "handoff"]) test("dropping the link d
     ack.release();
   } finally { gate.release(); controller.stop(); }
 });
+
+test("a surviving peer can checkpoint typing already captured from a disconnected editor", async t => {
+  const f = await fixture(t);
+  const { controller } = await attach(t, f);
+  const peerClient = await f.peerClient();
+  const peer = await f.join(peerClient);
+  const session = await transport(peerClient);
+  const send = session.request.bind(session);
+  const reconnect = latch(), checkpoint = latch(), submitted = latch();
+  const connect = f.connector.open.bind(f.connector);
+  t.mock.method(f.connector, "open", async (...args: Parameters<typeof connect>) => { await reconnect.wait; return connect(...args); });
+  t.mock.method(session, "request", async (...args: Parameters<typeof send>) => {
+    if (args[0] === "submit") { submitted.release(); await checkpoint.wait; }
+    return send(...args);
+  });
+  try {
+    await until(() => controller.isLiveNote(f.note.view), "bound");
+    f.note.cm.dispatch({ changes: { from: f.note.cm.state.doc.length, insert: "!" } });
+    f.note.save();
+    await until(() => peer.text!.toString() === BODY + "!", "peer holds unsaved edit");
+    f.session.close(); // Only Obsidian loses its link.
+    await until(() => f.client.link === "reconnecting", "editor disconnected");
+    const drop = performance.now();
+    const flushed = peer.flush();
+    await submitted.wait;
+    await delay(5000); // Model the daemon's reclaim wait before it compares the saved file.
+    assert.equal(f.replica.allRecords[0].body, BODY);
+    f.replica.editElsewhere(f.record.id, { body: BODY + "!" });
+    await until(() => peer.text!.toString() === BODY + "!!", "surviving dirty peer integrated file capture");
+    checkpoint.release();
+    await flushed;
+    console.log("surviving peer checkpoint confirmed", Math.round(performance.now() - drop), "ms after disconnect");
+    assert.equal(f.note.text(), YAML + BODY + "!");
+    assert.equal(f.replica.allRecords[0].body, BODY + "!!");
+  } finally { checkpoint.release(); controller.stop(); reconnect.release(); }
+});
+
+test("a refused claim on the open link closes immediately without flushing", async t => {
+  const f = await fixture(t);
+  const peer = await f.join(await f.peerClient());
+  const flush = t.mock.method(Object.getPrototypeOf(peer) as RoomHandle, "flush");
+  const { controller, report } = await attach(t, f);
+  try {
+    await until(() => controller.isLiveNote(f.note.view), "bound");
+    f.note.cm.dispatch({ changes: { from: YAML.length, insert: "once " } });
+    report.mock.mockImplementation(async () => { throw new Error("path held elsewhere"); });
+    controller.reportRename();
+    await until(() => f.calls("room_leave").length === 1, "failed claim closed");
+    assert.equal(flush.mock.callCount(), 0);
+  } finally { controller.stop(); }
+});
+
+for (const cause of ["link loss", "late report failure"]) test("unload releases a pending flush at " + cause, async t => {
+  const f = await fixture(t, { confirmDelayMs: null });
+  const { controller, report } = await attach(t, f);
+  const rejection = latch();
+  try {
+    await until(() => controller.isLiveNote(f.note.view), "bound");
+    f.note.cm.dispatch({ changes: { from: YAML.length, insert: "once " } });
+    if (cause === "late report failure") {
+      report.mock.mockImplementation(async () => { await rejection.wait; throw new Error("claim refused"); });
+      controller.reportRename();
+    }
+    controller.stop();
+    await until(() => f.calls("submit").length === 1, "unload is waiting for a checkpoint");
+    if (cause === "link loss") f.session.close();
+    else rejection.release();
+    await until(() => f.client.link === "closed", "retired client closed promptly", 500);
+  } finally { rejection.release(); f.replica.confirmAll(); controller.stop(); }
+});
