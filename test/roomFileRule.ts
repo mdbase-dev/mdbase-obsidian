@@ -11,56 +11,95 @@ function subsequence(short: string, long: string): boolean {
   return !!next.done;
 }
 
+type Decision = "equal" | "write" | "capture" | "hold";
+
 export class RoomFileRule {
   private member = true;
   private held = true;
-  private compared = false;
-  private history = new Set<string>();
-  private advanced = false;
-  result?: "equal" | "write" | "capture" | "hold";
+  private clean?: string;
+  private now = 0;
+  private deadline?: number;
+  private history: string[] = [];
+  private removed = false;
+  private previous: string;
+  result?: Decision;
 
-  constructor(readonly path: string, private bytes: string, initialBody: string,
-    private record: () => string, private capture: (body: string) => void, private hold: () => void) {
-    this.history.add(initialBody);
+  constructor(readonly path: string, private bytes: string, private agreed: string,
+    private record: () => string, private capture: (body: string, revision: number) => boolean | void,
+    private hold: () => void, private revision: () => number | null = () => 0) {
+    this.previous = agreed;
   }
 
   get file(): string { return this.bytes; }
 
   set file(saved: string) {
+    const changed = saved !== this.bytes;
     this.bytes = saved;
-    if (this.fileBody() === this.record()) this.advanced = false;
+    if (changed && this.revision() !== null && this.member && this.held && this.fileBody() === this.record()) this.agree();
+    this.compare();
   }
 
   private fileBody(): string {
-    const doc = Text.of(this.bytes.split("\n"));
-    return this.bytes.slice(bodyFrom(doc));
+    return this.bytes.slice(bodyFrom(Text.of(this.bytes.split("\n"))));
   }
 
-  confirmed(body: string): void {
-    if (this.member && this.held) this.history.add(body);
-    this.advanced = body !== this.fileBody();
+  private agree(): void {
+    this.agreed = this.fileBody();
+    this.history = [];
+    this.removed = false;
+  }
+
+  confirmed(body: string, removed = !subsequence(this.previous, body)): void {
+    this.previous = body;
+    this.removed ||= removed;
+    this.history.push(hashText(body));
+    if (this.history.length > 32) this.history.shift();
+    this.compare();
   }
 
   left(): void {
     this.member = false;
+    this.clean = undefined;
+    this.compare();
   }
 
   reported(entries: FenceEntry[]): void {
     const entry = entries.find(e => e.path === this.path);
     this.held = !!entry;
-    if (this.compared || (entry && (this.member || entry.dirty || entry.buffer !== hashText(this.file)))) return;
-    this.compared = true;
+    this.clean = entry && !entry.dirty ? entry.buffer : undefined;
+    if (this.member && this.revision() !== null && this.clean === hashText(this.file) && this.fileBody() === this.record()) this.agree();
+    this.compare();
+  }
+
+  advance(ms: number): void {
+    this.now += ms;
+    this.compare();
+  }
+
+  private decision(file: string, record: string): Decision {
+    if (file === record) return "equal";
+    if (file === this.agreed || this.history.includes(hashText(file))) return "write";
+    if (!this.removed && !this.history.length) return "capture";
+    const f = Buffer.byteLength(file), r = Buffer.byteLength(record);
+    if (Math.max(f,r,Buffer.byteLength(this.agreed)) > 1_048_576 || f === r) return "hold";
+    const [middle,last] = f < r ? [file,record] : [record,file];
+    if (!subsequence(this.agreed,middle) || !subsequence(middle,last)) return "hold";
+    if (f < r) return "write";
+    return this.removed ? "hold" : "capture";
+  }
+
+  private compare(): void {
+    if (this.result || (this.member && this.held)) return;
+    this.deadline ??= this.now + 15_000;
+    if (this.held && this.clean !== hashText(this.file)) return;
+    const revision = this.revision();
+    if (revision === null) return; // An unsettled body write still owns this decision.
     const file = this.fileBody(), record = this.record();
-    if (file === record) this.result = "equal";
-    else if (this.history.has(file) || subsequence(file, record)) {
-      this.result = "write";
-      this.file = this.file.slice(0, this.file.length - file.length) + record;
-    } else if (!this.advanced || subsequence(record, file)) {
-      this.result = "capture";
-      this.capture(file);
-    } else {
-      this.result = "hold";
-      this.hold();
-    }
+    const result = this.decision(file,record);
+    if ((result === "capture" || result === "hold") && this.now < this.deadline) return;
+    this.result = result;
+    if (result === "write") this.bytes = this.file.slice(0, this.file.length - file.length) + record;
+    if (result === "hold") this.hold();
+    if (result === "capture" && this.capture(file, revision) === false) this.result = undefined;
   }
 }

@@ -117,11 +117,14 @@ async function fixture(t: TestContext, options: MemoryReplicaOptions = {}, body 
 
 // Observe confirmed room entries and the replica's accepted leave. Tests drive
 // file saves and fence acknowledgements independently of the editor buffer.
-function fileRule(t: TestContext, f: Awaited<ReturnType<typeof fixture>>) {
+function fileRule(t: TestContext, f: Awaited<ReturnType<typeof fixture>>, observer = f.session) {
   const rule = new RoomFileRule("note.md", f.note.text(), f.replica.allRecords[0].body,
-    () => f.replica.allRecords[0].body, body => f.replica.editElsewhere(f.record.id, { body }),
-    () => f.replica.hold(f.record.id));
-  t.after(f.session.onPush("room_entry", payload => {
+    () => f.replica.allRecords[0].body, (body, revision) => {
+      if (f.replica.allRecords[0].confirmedSeq !== revision) return false;
+      f.replica.editElsewhere(f.record.id, { body });
+      return true;
+    }, () => f.replica.hold(f.record.id), () => f.replica.allRecords[0].pending ? null : f.replica.allRecords[0].confirmedSeq);
+  t.after(observer.onPush("room_entry", payload => {
     const body = payload instanceof Map ? (payload as Map<unknown, unknown>).get(3) : undefined;
     rule.confirmed(typeof body === "string" ? body : f.replica.allRecords[0].body);
   }));
@@ -189,6 +192,7 @@ test("typing during the actual join leaves and a clean pause retries without dup
   assert.equal(f.calls("room_join").length, 1, "neither unsaved nor mismatched saved text joins");
   rule.file = f.note.text();
   rule.reported(f.fence.report());
+  rule.advance(15_000);
   assert.equal(rule.result, "capture");
   f.report();
   await f.live();
@@ -232,7 +236,7 @@ for (const refusal of ["16 rooms", "16 members", "large body", "read-only"]) {
   });
 }
 
-test("split replay, cursor handoff, and fence use one editor", async t => {
+test("split replay and the fence keep using the pane admitted to the room", async t => {
   const f = await fixture(t);
   const a = f.note;
   const b = editor(t, f.file, a.text());
@@ -255,28 +259,28 @@ test("split replay, cursor handoff, and fence use one editor", async t => {
   peer.text!.observe(() => edits++);
   a.cm.dispatch({ changes: { from: YAML.length, insert: "a" } });
   await until(() => peer.text?.toString() === "a" + BODY && a.text() === b.text(), "first replay");
-  // Move focus before the follower receives a remote transaction from a.
+  // Focus can move before the follower receives the bound pane’s replay.
   peer.text!.insert(0, "peer ");
   await until(() => a.text().includes("peer "), "peer edit in bound pane");
   b.cm.focus();
-  f.rooms.viewsChanged(b.cm);
-  await until(() => f.rooms.isLive(b.view), "focus handoff after replay");
-  assert.equal(f.rooms.isLive(b.view), true);
-  assert.equal(f.rooms.isLive(a.view), false);
+  f.rooms.viewsChanged();
+  await until(() => a.text() === b.text(), "split replay");
+  assert.equal(f.rooms.isLive(b.view), false);
+  assert.equal(f.rooms.isLive(a.view), true);
   b.cm.dispatch({ changes: { from: YAML.length, insert: "b" } });
   await until(() => peer.text?.toString() === "bpeer a" + BODY && a.text() === b.text(), "second replay");
   assert.equal(edits, 3);
   assert.equal(f.calls("room_join").length, 1);
 
-  b.save();
-  a.view.dirty = true;
+  a.save();
+  b.view.dirty = true;
   assert.deepEqual(f.fence.report(), [{ path: "note.md", dirty: false, buffer: hashText(b.text()) }]);
   const before = b.text();
   const change = { path: "note.md", base: hashText(before), edits: [[4, 4, "x"]] as [number, number, string][], expected: hashText(before.slice(0, 4) + "x" + before.slice(4)) };
   assert.deepEqual(f.fence.apply(change), { outcome: "applied" });
-  assert.equal(b.text()[4], "x");
-  assert.equal(a.text(), before, "fence used only the bound editor before replay");
-  assert.equal(f.fence.report()[0].buffer, hashText(b.text()), "report hashes the bound pane before replay");
+  assert.equal(a.text()[4], "x");
+  assert.equal(b.text(), before, "fence used only the bound editor before replay");
+  assert.equal(f.fence.report()[0].buffer, hashText(a.text()), "report hashes the bound pane before replay");
   await until(() => a.text() === b.text(), "fence replay");
   assert.equal(edits, 3, "frontmatter-only apply stayed outside the room");
 });
@@ -426,7 +430,7 @@ test("ineligible views never join", async t => {
   const embedded = editor(t, f.file, f.note.text());
   f.report();
   await delay(30);
-  f.rooms.viewsChanged(embedded.cm);
+  f.rooms.viewsChanged();
   assert.equal(f.calls("room_join").length, 0);
 });
 
@@ -465,6 +469,7 @@ for (const typed of [true, false]) test("SDK moves documents with " + (typed ? "
     assert.equal(f.calls("room_join").length, 1, "outside typing awaits capture");
     rule.file = f.note.text();
     rule.reported(f.fence.report());
+    rule.advance(15_000);
     assert.equal(rule.result, "capture");
     f.report();
     await f.live();
@@ -505,21 +510,6 @@ test("markers withdrawn on reconnect detach, retain the fence, and skip new room
     controller.afterSave();
     await until(() => reports.at(-1)?.[0].buffer === hashText(f.note.text()), "clean report still active");
   } finally { controller.stop(); }
-});
-
-test("orderly leave waits for confirmation and closes after four seconds when confirmation stalls", async t => {
-  const f = await fixture(t, { confirmDelayMs: null });
-  f.report(); await f.live();
-  f.note.cm.dispatch({ changes: { from: f.note.cm.state.doc.length, insert: " pending" } });
-  f.note.view.getMode = () => "preview";
-  f.rooms.viewsChanged();
-  assert.equal(f.rooms.isLive(f.note.view), false);
-  await until(() => f.calls("submit").length > 0, "flush requested a real checkpoint");
-  await delay(75);
-  assert.equal(f.calls("room_leave").length, 0, "flush waits for confirmation");
-  await until(() => f.calls("room_leave").length === 1, "bounded leave", 4200);
-  assert.equal(f.note.text(), YAML + BODY + " pending");
-  f.replica.confirmAll();
 });
 
 test("live status appears for the active bound view and clears in a different view", async t => {
@@ -601,6 +591,7 @@ test("link drop detaches synchronously and a fresh admission carries new typing 
     rule.file = f.note.text();
     rule.left();
     rule.reported(reports.at(-1)!);
+    rule.advance(15_000);
     assert.equal(rule.result, "capture");
     controller.afterSave();
     await until(() => controller.isLiveNote(f.note.view), "fresh admission");
@@ -628,7 +619,7 @@ test("capture before a delayed claim refusal cannot enter a rejoined room", asyn
     await attempted.wait;
     await delay(30); // The SDK can restore subscriptions while the claim is unanswered.
     rule.file = f.note.text();
-    rule.reported([]);
+    rule.reported([]); rule.advance(15_000);
     await delay(50);
     gate.release();
     await delay(75);
@@ -725,67 +716,6 @@ for (const obstacle of ["hold", "unresolved", "pending"]) test("review record st
 
 // Split replays retain the original ranges and the 'set' user event. Use
 // absolute range specs so panes may have different lengths while one lags.
-function replayPanes(t: TestContext, f: Awaited<ReturnType<typeof fixture>>, cms: EditorView[], after?: (target: EditorView) => void) {
-  const timers = new Set<ReturnType<typeof setTimeout>>();
-  t.after(() => { for (const timer of timers) clearTimeout(timer); });
-  for (const source of cms) {
-    source.dispatch({ effects: StateEffect.appendConfig.of(EditorView.updateListener.of(update => {
-      for (const tr of update.transactions) {
-        if (!tr.docChanged || tr.isUserEvent("set")) continue;
-        const changes: { from: number; to: number; insert: Text }[] = [];
-        tr.changes.iterChanges((from, to, _newFrom, _newTo, insert) => changes.push({ from, to, insert }));
-        for (const target of cms) if (target !== source) {
-          const timer = setTimeout(() => {
-            timers.delete(timer);
-            if (!f.leaves.some(l => l.view.editor.cm === target)) return;
-            target.dispatch({ changes, userEvent: "set" });
-            f.rooms.viewsChanged();
-            after?.(target);
-          }, 10);
-          timers.add(timer);
-        }
-      }
-    })) });
-  }
-}
-
-for (const checkpoint of [false, true]) test("review handoff with peer insert and erase still awaiting split replay, checkpoint " + checkpoint, async t => {
-  const f = await fixture(t);
-  const a = f.note, b = editor(t, f.file, a.text());
-  f.leaves.push({ view: b.view, activeTime: 0 });
-  const peer = await f.join(await f.peerClient());
-  f.report(); await f.live();
-  let observedChange = false;
-  const arm = (check: () => void) => a.cm.dispatch({ effects: StateEffect.appendConfig.of(EditorView.updateListener.of(u => {
-    if (u.docChanged) check();
-  })) });
-  let transferred = false;
-  replayPanes(t, f, [a.cm, b.cm]);
-  arm(() => {
-    if (a.text() === YAML + "P" + BODY) observedChange = true;
-    if (observedChange && a.text() === YAML + BODY && b.text() === a.text()) {
-      queueMicrotask(() => { b.cm.focus(); f.rooms.viewsChanged(b.cm); transferred = true; });
-    }
-  });
-  // Two confirmed entries reach both SDK members, independently of frame pacing.
-  await delay(180);
-  const seen: string[] = [];
-  const saved: string[] = [];
-  peer.text!.observe(() => {
-    seen.push(peer.text!.toString());
-    if (checkpoint && seen.length === 3) queueMicrotask(() => {
-      void peer.flush().then(() => saved.push(f.replica.allRecords[0].body));
-    });
-  });
-  f.replica.editElsewhere(f.record.id, { body: "P" + BODY });
-  f.replica.editElsewhere(f.record.id, { body: BODY });
-  await until(() => transferred, "focus transferred before the two replays");
-  await delay(180);
-  assert.equal(a.text(), b.text());
-  if (checkpoint) assert.deepEqual(saved, [], "a replay of already-confirmed changes got checkpointed again");
-  else assert.deepEqual(seen, ["P" + BODY, BODY], "the two confirmed changes should each appear only once");
-});
-
 for (const reason of ["withdrawn marker", "refused claim"]) test("review ordinary file capture during SDK rejoin with " + reason, async t => {
   const f = await fixture(t);
   const rule = fileRule(t, f);
@@ -807,7 +737,7 @@ for (const reason of ["withdrawn marker", "refused claim"]) test("review ordinar
       const result = await request.apply(this, args);
       if (!captured && args[0] === "room_join") {
         captured = true;
-        rule.reported([]);
+        rule.reported([]); rule.advance(15_000);
       }
       return result;
     });
@@ -815,7 +745,7 @@ for (const reason of ["withdrawn marker", "refused claim"]) test("review ordinar
     await until(() => !controller.isLiveNote(f.note.view) && f.client.link === "open", "ordinary editing");
     // If a safe implementation never rejoins, the ordinary file path still runs.
     await delay(600);
-    if (!captured) rule.reported([]);
+    if (!captured) { rule.reported([]); rule.advance(15_000); }
     assert.equal(f.replica.allRecords[0].body, saved, "a captured file and the room must not each add the offline suffix");
     assert.equal(f.note.text(), YAML + saved);
   } finally { controller.stop(); }
@@ -906,19 +836,21 @@ for (const order of ["checkpoint first", "capture first"]) test("orderly view cl
     controller.reportFenceSoon();
     await until(() => f.calls("submit").length > 0, "checkpoint attempted");
     await until(() => reports.length > 0, "debounced report ran");
-    assert.deepEqual(reports[0], [{ path: "note.md", dirty: false, buffer: hashText(f.note.text()) }]);
-    if (order === "capture first") await until(() => rule.result === "capture", "flush timed out before capture", 4600);
+    assert.deepEqual(reports[0], [], "closed path released before checkpoint delivery");
+    assert.equal(rule.result, undefined);
+    if (order === "capture first") { rule.advance(15_000); assert.equal(rule.result, "capture"); }
     checkpoint.release();
     await left.wait;
     await until(() => f.calls("room_leave").length === 1, "closed");
     await delay(60);
+    rule.confirmed(f.replica.allRecords[0].body);
     assert.equal(rule.result, order === "checkpoint first" ? "equal" : "capture");
     assert.equal(f.replica.allRecords[0].body, confirmed);
     assert.equal(f.calls("submit").length, 1, "a closed handle never retries");
   } finally { checkpoint.release(); controller.stop(); }
 });
 
-for (const historyAllowed of [true, false]) test("former follower undo with replay history " + historyAllowed, async t => {
+for (const historyAllowed of [true, false]) test("follower undo with replay history " + historyAllowed, async t => {
   const f = await fixture(t);
   const b = editor(t, f.file, f.note.text());
   f.leaves.push({ view: b.view, activeTime: 0 });
@@ -930,35 +862,14 @@ for (const historyAllowed of [true, false]) test("former follower undo with repl
   b.cm.dispatch({ changes: { from: YAML.length, insert: "PEER " }, annotations: [
     Transaction.userEvent.of("set"), ...(historyAllowed ? [] : [Transaction.addToHistory.of(false)]),
   ] });
-  b.cm.focus(); f.rooms.viewsChanged(b.cm);
-  await until(() => f.rooms.isLive(b.view), "handoff");
+  b.cm.focus(); f.rooms.viewsChanged();
+  assert.ok(f.rooms.isLive(f.note.view));
+  b.cm.dispatch({effects:StateEffect.appendConfig.of(EditorView.updateListener.of(u => {
+    if (u.docChanged) queueMicrotask(() => f.note.cm.dispatch({changes:u.changes,userEvent:"set"}));
+  }))});
   assert.equal(undo(b.cm), historyAllowed);
   await delay(60);
   assert.equal(peer.text!.toString(), historyAllowed ? BODY : "PEER " + BODY);
-});
-
-test("continuous follower typing hands off at the first quiet pause", async t => {
-  const f = await fixture(t);
-  const b = editor(t, f.file, f.note.text());
-  f.leaves.push({ view: b.view, activeTime: 0 });
-  replayPanes(t, f, [f.note.cm, b.cm]);
-  const peer = await f.join(await f.peerClient());
-  f.report(); await f.live();
-  let inserted = "";
-  peer.text!.observe(event => {
-    for (const op of event.delta) if (typeof op.insert === "string") inserted += op.insert;
-  });
-  f.note.cm.dispatch({ changes: { from: YAML.length, insert: "a" } });
-  b.cm.focus(); f.rooms.viewsChanged(b.cm);
-  await until(() => b.text() === YAML + "a" + BODY, "old pane typing replayed");
-  for (const letter of ["b", "c", "d", "e"]) {
-    await delay(30);
-    assert.ok(f.rooms.isLive(f.note.view), "still on the pane receiving replays");
-    b.cm.dispatch({ changes: { from: YAML.length, insert: letter } });
-  }
-  await until(() => f.rooms.isLive(b.view), "quiet handoff");
-  assert.equal(peer.text!.toString(), "edcba" + BODY);
-  assert.equal([...inserted].sort().join(""), "abcde", "the wire may batch changes, but each insertion arrives once");
 });
 
 test("typing through the second admission read abandons the join", async t => {
@@ -988,13 +899,13 @@ for (const order of ["capture before close", "capture after checkpoint"]) test("
   peer.text!.insert(peer.text!.length, " once");
   const body = BODY + " once";
   rule.file = YAML + body;
-  if (order === "capture before close") rule.reported([]);
+  if (order === "capture before close") { rule.reported([]); rule.advance(15_000); }
   peer.close();
   await until(() => f.calls("room_leave").length === 1, "SDK left");
   if (order === "capture after checkpoint") {
     assert.equal(f.replica.allRecords[0].body, body, "close checkpoint confirmed before file comparison");
     // A file comparison that sees the saved text already confirmed emits no edit.
-    rule.reported([]);
+    rule.reported([]); rule.advance(15_000);
     assert.equal(rule.result, "equal");
   }
   await delay(100);
@@ -1014,9 +925,9 @@ for (const when of ["before", "after"]) test("SDK close offline, capture " + whe
   const body = "offline " + BODY;
   rule.file = YAML + body;
   const wire = t.mock.method(sdk.Session.prototype, "request");
-  if (when === "before") rule.reported([]);
+  if (when === "before") { rule.reported([]); rule.advance(15_000); }
   room.close();
-  if (when === "after") rule.reported([]);
+  if (when === "after") { rule.reported([]); rule.advance(15_000); }
   reconnect();
   await until(() => f.client.link === "open", "restored");
   await delay(50);
@@ -1024,7 +935,7 @@ for (const when of ["before", "after"]) test("SDK close offline, capture " + whe
   assert.equal(f.replica.allRecords[0].body, body);
 });
 
-test("Reading during flush reports and answers from its real view", async t => {
+test("Reading after leave reports and answers from its real view", async t => {
   const f = await fixture(t, { confirmDelayMs: null });
   f.report(); await f.live();
   f.note.cm.dispatch({ changes: { from: YAML.length, insert: "last " } });
@@ -1033,38 +944,14 @@ test("Reading during flush reports and answers from its real view", async t => {
   const hash = hashText(f.note.text());
   try {
     await until(() => f.calls("submit").length === 1, "checkpoint pending");
-    assert.equal(f.fence.finishing?.size ?? 0, 0);
     assert.deepEqual(f.fence.report(), [{ path: "note.md", dirty: true, buffer: hash }]);
     assert.deepEqual(f.fence.apply({ path: "note.md", base: hash, expected: hash, edits: [] }), { outcome: "applied" });
     f.report();
-    assert.equal(f.calls("room_leave").length, 0);
+    await until(() => f.calls("room_leave").length === 1, "one close before confirmation");
   } finally { f.replica.confirmAll(); }
   await until(() => f.calls("room_leave").length === 1, "left after confirmation");
   assert.equal(f.fence.report()[0].dirty, true, "ordinary save state visible again");
 });
-
-for (const exit of ["new change", "leave", "unload", "old pane closed"]) {
-  test("handoff timer cleared on " + exit, async t => {
-    const f = await fixture(t);
-    const b = editor(t, f.file, f.note.text());
-    f.leaves.push({ view: b.view, activeTime: 0 });
-    f.report(); await f.live();
-    const timer = t.mock.method(window, "setTimeout");
-    const clear = t.mock.method(window, "clearTimeout");
-    f.note.cm.dispatch({ changes: { from: YAML.length, insert: "p" } });
-    b.cm.dispatch({ changes: { from: YAML.length, insert: "p" }, userEvent: "set" });
-    b.cm.focus(); f.rooms.viewsChanged(b.cm);
-    const armed = timer.mock.calls.find(c => Number(c.arguments[1]) > 0 && Number(c.arguments[1]) <= 100);
-    assert.ok(armed);
-    if (exit === "unload") await f.rooms.stop();
-    else if (exit === "leave") { f.leaves.length = 0; f.rooms.viewsChanged(); }
-    else if (exit === "old pane closed") { f.leaves.shift(); f.rooms.viewsChanged(); }
-    else f.note.cm.dispatch({ changes: { from: YAML.length, insert: "q" } });
-    assert.ok(clear.mock.calls.some(c => c.arguments[0] === armed.result));
-    if (exit === "old pane closed") await until(() => f.calls("room_leave").length === 1, "unsafe transfer left");
-    assert.ok(!f.rooms.isLive(b.view));
-  });
-}
 
 test("disabled published binding leaves even when the leaf still exists", async t => {
   const f = await fixture(t);
@@ -1076,40 +963,20 @@ test("disabled published binding leaves even when the leaf still exists", async 
   await until(() => f.calls("room_leave").length === 1, "no writable detached member");
 });
 
-for (const stage of ["admission", "flush", "handoff"]) test("dropping the link during " + stage + " cancels outstanding work", async t => {
+test("dropping the link during admission cancels outstanding work", async t => {
   const f = await fixture(t, { confirmDelayMs: null });
   const gate = latch();
   let heldJoin = false;
   f.wire.mock.mockImplementation(async (...args) => {
     const result = await f.request(...args);
-    if (stage === "admission" && args[0] === "room_join") { heldJoin = true; await gate.wait; }
+    if (args[0] === "room_join") { heldJoin = true; await gate.wait; }
     return result;
   });
   const { controller, report } = await attach(t, f);
-  const timers = t.mock.method(window, "setTimeout"), clears = t.mock.method(window, "clearTimeout");
   try {
-    if (stage === "admission") await until(() => heldJoin, "join in flight");
-    else {
-      await until(() => controller.isLiveNote(f.note.view), "bound");
-      f.note.cm.dispatch({ changes: { from: YAML.length, insert: "x" } });
-      if (stage === "flush") {
-        f.leaves.length = 0;
-        controller.roomViewsChanged();
-        await until(() => f.calls("submit").length === 1, "flush in flight");
-      } else {
-        const b = editor(t, f.file, f.note.text());
-        f.leaves.push({ view: b.view, activeTime: 2 });
-        b.cm.focus(); controller.roomViewsChanged(b.cm);
-      }
-    }
-    const armed = timers.mock.calls.find(c => stage === "flush" ? c.arguments[1] === 4000 :
-      Number(c.arguments[1]) > 0 && Number(c.arguments[1]) <= 100);
+    await until(() => heldJoin, "join in flight");
     const reconnect = await interruptLink(t, f);
     assert.equal(controller.isLiveNote(f.note.view), false);
-    if (stage !== "admission") {
-      assert.ok(armed);
-      assert.ok(clears.mock.calls.some(c => c.arguments[0] === armed.result), "outstanding timer cancelled at drop");
-    }
     gate.release();
     // The unanswered report on the new connection grants no admission.
     const ack = latch();
@@ -1119,7 +986,6 @@ for (const stage of ["admission", "flush", "handoff"]) test("dropping the link d
     await until(() => f.client.link === "open", "new session");
     await delay(130);
     assert.ok(!wire.mock.calls.some(c => ["room_join", "room_send", "submit"].includes(c.arguments[0])));
-    if (stage === "flush") assert.deepEqual(report.mock.calls.at(-1)!.arguments[0], [], "old path released");
     controller.stop();
     ack.release();
   } finally { gate.release(); controller.stop(); }
@@ -1147,18 +1013,16 @@ test("a surviving peer can checkpoint typing already captured from a disconnecte
     await until(() => peer.text!.toString() === BODY + "!", "peer holds unsaved edit");
     f.session.close(); // Only Obsidian loses its link.
     await until(() => f.client.link === "reconnecting", "editor disconnected");
-    const drop = performance.now();
     const flushed = peer.flush();
     await submitted.wait;
-    await delay(5000); // Reproduce the original five-second daemon comparison. The daemon owns this delay.
+    // Model a peer checkpoint delayed past the daemon deadline.
     assert.equal(f.replica.allRecords[0].body, BODY);
     rule.file = f.note.text();
-    rule.reported([]);
+    rule.reported([]); rule.advance(15_000);
     assert.equal(rule.result, "capture");
     await until(() => peer.text!.toString() === BODY + "!!", "surviving dirty peer integrated file capture");
     checkpoint.release();
     await flushed;
-    console.log("surviving peer checkpoint confirmed", Math.round(performance.now() - drop), "ms after disconnect");
     assert.equal(f.note.text(), YAML + BODY + "!");
     assert.equal(f.replica.allRecords[0].body, BODY + "!!");
   } finally { checkpoint.release(); controller.stop(); reconnect.release(); }
@@ -1177,28 +1041,6 @@ test("a refused claim on the open link closes immediately without flushing", asy
     await until(() => f.calls("room_leave").length === 1, "failed claim closed");
     assert.equal(flush.mock.callCount(), 0);
   } finally { controller.stop(); }
-});
-
-for (const cause of ["link loss", "late report failure"]) test("unload releases a pending flush at " + cause, async t => {
-  const f = await fixture(t, { confirmDelayMs: null });
-  const { controller, report } = await attach(t, f);
-  const rejection = latch();
-  try {
-    await until(() => controller.isLiveNote(f.note.view), "bound");
-    f.note.cm.dispatch({ changes: { from: YAML.length, insert: "once " } });
-    if (cause === "late report failure") {
-      report.mock.mockImplementation(async () => { await rejection.wait; throw new Error("claim refused"); });
-      controller.reportRename();
-    }
-    f.leaves.length = 0;
-    controller.roomViewsChanged();
-    await until(() => f.calls("submit").length === 1, "closed pane already flushing");
-    controller.stop();
-    assert.equal(f.client.link, "open", "unload waits for the existing flush");
-    if (cause === "link loss") f.session.close();
-    else rejection.release();
-    await until(() => f.client.link === "closed", "retired client closed promptly", 500);
-  } finally { rejection.release(); f.replica.confirmAll(); controller.stop(); }
 });
 
 for (const change of ["confirmed body", "record path"]) test("admission rechecks the " + change + " at bind", async t => {
@@ -1251,90 +1093,6 @@ test("room framing matches the parsed boundary and a large ordinary body needs o
   assert.equal(fullRead.mock.callCount(), 0, "bounded prefix check did not materialize the room text");
 });
 
-for (const how of ["reopen", "reading to source", "surviving split", "different file at the same path"]) {
-  test("second review editable path during flush: " + how, async t => {
-    const f = await fixture(t, { confirmDelayMs: null });
-    f.report(); await f.live();
-    f.note.cm.dispatch({ changes: { from: f.note.cm.state.doc.length, insert: " A" } });
-    f.note.save();
-    const old = f.note.text();
-    const b = how === "reading to source" ? f.note :
-      editor(t, how === "different file at the same path" ? { path: PATH } : f.file, old);
-    if (how === "surviving split") {
-      f.leaves.push({view: b.view, activeTime: 2});
-      b.cm.focus(); f.rooms.viewsChanged(b.cm);
-    }
-    if (how === "reading to source") f.note.view.getMode = () => "preview";
-    else f.leaves.shift();
-    f.rooms.viewsChanged();
-    try {
-      await until(() => f.calls("submit").length === 1, "outgoing checkpoint awaiting confirmation");
-      if (how === "reading to source") f.note.view.getMode = () => "source";
-      else if (how !== "surviving split") f.leaves.push({view: b.view, activeTime: 3});
-      b.cm.focus();
-      f.rooms.viewsChanged(b.cm);
-      b.cm.dispatch({changes: {from: b.cm.state.doc.length, insert: " B"}, userEvent: "input.type"});
-      f.rooms.viewsChanged();
-      b.save();
-      f.report();
-      const delta = {path:"note.md", base:hashText(old), expected:hashText("remote " + old), edits:[[0,0,"remote "]] as [number,number,string][]};
-      const actual = {live:f.rooms.isLive(b.view), hashIsSaved:f.fence.report()[0]?.buffer === hashText(b.text()),
-        answer:f.fence.apply(delta).outcome, joins:f.calls("room_join").length};
-      assert.deepEqual(actual, {live:false, hashIsSaved:true, answer:"buffer_changed", joins:1},
-        "newly editable note must protect its saved bytes from a stale file write");
-    } finally { f.replica.confirmAll(); }
-  });
-}
-
-test("second review successive holders of a reused path both close", async t => {
-  const f = await fixture(t);
-  f.replica.stallConfirmations();
-  const recordB = f.replica.seed({path:"b.md",body:"B"});
-  const fileB = {path:"Folder/b.md"};
-  const b = editor(t,fileB,YAML + "B");
-  f.leaves.push({view:b.view,activeTime:0});
-  f.report(); await f.live();
-  await until(() => f.rooms.isLive(b.view),"second record bound");
-  f.note.cm.dispatch({changes:{from:f.note.cm.state.doc.length,insert:" A"}});
-  b.cm.dispatch({changes:{from:b.cm.state.doc.length,insert:" B"}});
-  f.leaves.shift();
-  f.rooms.viewsChanged();
-  await until(() => f.calls("submit").length >= 1,"A flushing");
-  // A's file is moved away while its old path is retained. B takes that path.
-  f.file.path = "Folder/old.md";
-  f.replica.renameElsewhere(f.record.id,"old.md");
-  f.replica.renameElsewhere(recordB.id,"note.md");
-  fileB.path = PATH;
-  f.report();
-  assert.ok(f.rooms.isLive(b.view));
-  f.leaves.length = 0;
-  f.rooms.viewsChanged();
-  f.replica.stallConfirmations(false); f.replica.confirmAll();
-  await until(() => !f.fence.finishing?.size,"destination entry released");
-  await delay(4100); // both independent deadlines have now expired
-  f.leaves.push({view:f.note.view,activeTime:1});
-  f.note.save();
-  f.report(); await delay(120);
-  assert.deepEqual({left:f.calls("room_leave").length, readmitted:f.rooms.isLive(f.note.view)},
-    {left:2,readmitted:true},"old record can return after both deadlines");
-});
-
-test("second review outgoing serialized hash after a CRLF leaf is reused", async t => {
-  const f = await fixture(t,{confirmDelayMs:null},BODY,YAML);
-  f.note.view.getViewData = () => f.note.cm.state.doc.sliceString(0, undefined, "\r\n");
-  f.note.save();
-  f.report(); await f.live();
-  f.note.cm.dispatch({changes:{from:f.note.cm.state.doc.length,insert:" typed"}});
-  f.note.save();
-  const saved = f.note.view.lastSavedData as string;
-  const next = editor(t,{path:"Folder/different.md"},"other");
-  Object.assign(f.note.view,next.view);
-  f.rooms.viewsChanged();
-  try {
-    assert.equal(f.fence.report().find(e => e.path === "note.md")?.buffer,hashText(saved));
-  } finally { f.replica.confirmAll(); }
-});
-
 for (const stage of ["first read","room join","final read"]) {
   test("second review old reply delivered after reconnect: " + stage, async t => {
     const f = await fixture(t);
@@ -1383,7 +1141,7 @@ test("second review a missing claim while the newest report is awaiting its answ
     f.note.save();
     // This session lost its file claim. Its save is an ordinary edit at the replica.
     rule.file = f.note.text();
-    rule.reported([]);
+    rule.reported([]); rule.advance(15_000);
     await delay(40);
     assert.deepEqual({bound:controller.isLiveNote(f.note.view), buffer:f.note.text()},
       {bound:false,buffer:YAML+BODY+" X"});
@@ -1410,7 +1168,7 @@ test("second review renamed note saves before the destination claim is acquired"
     f.note.save();
     // The replica knows the record at new.md; the accepted report holds only note.md.
     rule.file = f.note.text();
-    rule.reported([]);
+    rule.reported([]); rule.advance(15_000);
     await delay(30);
     // Allow the SDK's actual idle checkpoint to settle.
     await delay(2350);
@@ -1424,14 +1182,13 @@ test("second review renamed note saves before the destination claim is acquired"
 
 
 for (const reuse of ["reset state", "dispatch replacement", "replace editor"]) {
-  test("leaf reuse keeps the last bound document and flushes it: " + reuse, async t => {
+  test("leaf reuse immediately releases the outgoing room: " + reuse, async t => {
     const f = await fixture(t, { confirmDelayMs: null });
     f.report(); await f.live();
     const peer = await f.join(await f.peerClient());
     const flush = t.mock.method(Object.getPrototypeOf(peer) as RoomHandle, "flush");
     f.note.cm.dispatch({changes: {from: YAML.length, insert: "last "}});
     f.note.save();
-    const outgoing = f.note.text();
     await until(() => peer.text!.toString() === "last " + BODY, "peer received outgoing edit");
     if (reuse === "replace editor") Object.assign(f.note.view, editor(t, {path:"Folder/b.md"}, "second").view);
     else {
@@ -1441,33 +1198,13 @@ for (const reuse of ["reset state", "dispatch replacement", "replace editor"]) {
     }
     f.rooms.viewsChanged();
     try {
-      assert.equal(flush.mock.callCount(), 1, "an orderly leaf departure flushes its own document");
-      assert.equal(f.fence.report().find(e => e.path === "note.md")?.buffer, hashText(outgoing));
+      assert.equal(flush.mock.callCount(), 0);
+      assert.ok(!f.fence.report().some(e => e.path === "note.md"));
       await delay(60);
       assert.equal(peer.text!.toString(), "last " + BODY, "replacement bytes stayed in the next note");
     } finally { f.replica.confirmAll(); }
   });
 }
-
-for (const cause of ["rename", "delete"]) test("vault event ends an existing flush at once: " + cause, async t => {
-  const f = await fixture(t, {confirmDelayMs:null});
-  const {controller, report} = await attach(t, f);
-  try {
-    await until(() => controller.isLiveNote(f.note.view), "bound");
-    f.note.cm.dispatch({changes:{from:YAML.length, insert:"p"}});
-    f.leaves.length = 0;
-    controller.roomViewsChanged();
-    await until(() => f.calls("submit").length === 1, "flush pending");
-    const ack = latch();
-    report.mock.mockImplementation(async () => ack.wait);
-    if (cause === "rename") f.file.path = "Folder/other.md";
-    // Drive the same callback used by Obsidian's vault.
-    if (cause === "rename") controller.reportRename(f.file);
-    else controller.reportDelete(f.file);
-    await until(() => f.calls("room_leave").length === 1, "leave without waiting for confirmation", 350);
-    ack.release();
-  } finally { f.replica.confirmAll(); controller.stop(); }
-});
 
 for (const event of ["hold", "conflict", "body", "move"]) test("record event just after admission: " + event, async t => {
   const f = await fixture(t);
@@ -1495,9 +1232,10 @@ for (const event of ["hold", "conflict", "body", "move"]) test("record event jus
 test("second review a peer edits after the final saved buffer and before the final checkpoint", async t => {
   const f = await fixture(t);
   f.replica.stallConfirmations();
-  const peer = await f.join(await f.peerClient());
+  const peerClient = await f.peerClient();
+  const peer = await f.join(peerClient);
   const { controller, report } = await attach(t,f);
-  const rule = fileRule(t,f);
+  const rule = fileRule(t,f,await transport(peerClient));
   let released = false;
   try {
     await until(() => controller.isLiveNote(f.note.view),"bound");
@@ -1529,7 +1267,7 @@ test("second review a peer edits after the final saved buffer and before the fin
 });
 
 
-test("second review plain save during a pending flush must reach capture in both modes", async t => {
+test("a plain save after the room closes is captured after the wait with the path still reported", async t => {
   const f = await fixture(t);
   f.replica.stallConfirmations();
   const {controller,report} = await attach(t,f);
@@ -1553,6 +1291,7 @@ test("second review plain save during a pending flush must reach capture in both
     controller.afterSave(); await until(() => entries.length > 0,"reported new save");
     f.replica.stallConfirmations(false); f.replica.confirmAll();
     await until(() => f.calls("room_leave").length > 0,"checkpoint finished and room closed");
+    rule.advance(15_000);
     await until(() => rule.result === "capture","clean report after room departure");
     await delay(340);
     assert.ok(entries.every(e => e.includes("note.md")), "claim stayed held across the leave");
@@ -1563,8 +1302,8 @@ test("second review plain save during a pending flush must reach capture in both
 
 test("file rule compares once after a release or a clean report matching the saved file", () => {
   for (const [file, record, prior, expected] of [
-    ["new", "new", "", "equal"], ["past", "other", "past", "write"], ["ax", "abx", "", "write"],
-    ["replacement", "base", "", "capture"], ["abc", "ac", "", "capture"], ["mine", "theirs", "other", "hold"],
+    ["new", "new", "", "equal"], ["past", "other", "past", "write"], ["base x", "base bx", "", "write"],
+    ["replacement", "base", "", "capture"], ["base abc", "base ac", "", "capture"], ["mine", "theirs", "other", "hold"],
   ]) {
     let captures = 0, holds = 0;
     const rule = new RoomFileRule("note.md", YAML + file, "base", () => record, () => { captures++; }, () => { holds++; });
@@ -1575,7 +1314,7 @@ test("file rule compares once after a release or a clean report matching the sav
     rule.left();
     rule.reported([{...clean, dirty:true}]); rule.reported([{...clean, buffer:hashText("old")}]);
     assert.equal(rule.result, undefined);
-    rule.reported([clean]); rule.reported([]);
+    rule.reported([clean]); rule.reported([]); rule.advance(15_000);
     assert.equal(rule.result,expected);
     assert.equal(captures,Number(expected === "capture")); assert.equal(holds,Number(expected === "hold"));
     assert.equal(rule.file, YAML + (expected === "write" ? record : file));
@@ -1603,11 +1342,11 @@ test("the file comparison starts from the last agreement while the rule held", (
   rule.confirmed(record);
   rule.file = YAML + record;
   rule.file = YAML + "replacement";
-  rule.reported([]);
+  rule.reported([]); rule.advance(15_000);
   assert.deepEqual([rule.result,record],["capture","replacement"]);
 });
 
-test("the real editor answers even before layout reconciliation sees a reopened pane", async t => {
+test("the real editor answers immediately after the path is reopened", async t => {
   const f = await fixture(t, {confirmDelayMs:null});
   f.report(); await f.live();
   f.note.cm.dispatch({changes:{from:YAML.length,insert:"A"}});
@@ -1623,62 +1362,6 @@ test("the real editor answers even before layout reconciliation sees a reopened 
     f.rooms.viewsChanged();
     await until(() => f.calls("room_leave").length === 1,"pending flush ended before confirmation",350);
   } finally { f.replica.confirmAll(); }
-});
-
-test("a Reading pane flushing through unload keeps its real fence answer", async t => {
-  const f = await fixture(t, {confirmDelayMs:null});
-  const offer = t.mock.method(f.client,"offerFence");
-  const {controller} = await attach(t,f);
-  await until(() => controller.isLiveNote(f.note.view),"bound");
-  f.note.cm.dispatch({changes:{from:YAML.length,insert:"R"}});
-  f.note.save(); f.note.view.getMode = () => "preview";
-  controller.roomViewsChanged();
-  await until(() => f.calls("submit").length === 1,"Reading flush started");
-  controller.stop();
-  const hash = hashText(f.note.text());
-  try {
-    const handler = offer.mock.calls[0].arguments[0];
-    assert.deepEqual(await handler({path:"note.md",base:hash,expected:hash,edits:[]}), {outcome:"applied"});
-  } finally { f.replica.confirmAll(); }
-  await until(() => f.client.link === "closed","flush finished");
-});
-
-test("stop sees a source pane reopened before its layout callback", async t => {
-  const f = await fixture(t, {confirmDelayMs:null});
-  f.report(); await f.live();
-  f.note.cm.dispatch({changes:{from:YAML.length,insert:"p"}});
-  f.leaves.length = 0; f.rooms.viewsChanged();
-  await until(() => f.calls("submit").length === 1,"closed pane flushing");
-  f.leaves.push({view:f.note.view,activeTime:1});
-  try {
-    void f.rooms.stop();
-    await until(() => f.calls("room_leave").length === 1,"editable path released at unload",350);
-  } finally { f.replica.confirmAll(); }
-});
-
-test("a second leave at the same path closes the first handle and keeps its own hash", async t => {
-  const f = await fixture(t, {confirmDelayMs:null});
-  f.replica.seed({path:"b.md",body:"B"});
-  const fileB = {path:"Folder/b.md"};
-  const b = editor(t,fileB,YAML + "B");
-  f.leaves.push({view:b.view,activeTime:0});
-  f.report(); await f.live();
-  await until(() => f.rooms.isLive(b.view),"both bound");
-  f.note.cm.dispatch({changes:{from:YAML.length,insert:"first "}});
-  b.cm.dispatch({changes:{from:YAML.length,insert:"second "}});
-  f.leaves.shift(); f.rooms.viewsChanged();
-  await until(() => f.calls("submit").length === 1,"first leave flushing");
-  // Both panes have closed by the next layout event. Two different TFiles
-  // now name this path; there is no intervening open leaf to end the first leave.
-  fileB.path = PATH;
-  f.leaves.length = 0;
-  f.rooms.viewsChanged();
-  try {
-    await until(() => f.calls("room_leave").length === 1,"old handle closed before either confirmation",400);
-    assert.deepEqual(f.fence.report(),[{path:"note.md",dirty:false,buffer:hashText(b.text())}]);
-  } finally { f.replica.confirmAll(); }
-  await until(() => f.calls("room_leave").length === 2,"second handle closed");
-  assert.deepEqual(f.fence.report(),[]);
 });
 
 test("a whole-document set stays live for the same editor and file", async t => {
@@ -1739,6 +1422,17 @@ test("third review a peer frame on leaf reuse with an equal surviving split", as
   const peer = await f.join(await f.peerClient());
   const split = editor(t, f.file, f.note.text());
   f.leaves.push({ view: split.view, activeTime: 0 });
+  let updating = false, nestedBind = false;
+  const manager = f.rooms as unknown as { bind(note: unknown): void };
+  const bind = manager.bind.bind(manager);
+  t.mock.method(manager,"bind", note => { nestedBind ||= updating; bind(note); });
+  for (const cm of [f.note.cm, split.cm]) {
+    const update = cm.update.bind(cm);
+    t.mock.method(cm,"update", transactions => {
+      updating = true;
+      try { update(transactions); } finally { updating = false; }
+    });
+  }
   const handles = t.mock.method(Object.getPrototypeOf(peer) as RoomHandle, "listen");
   f.report();
   await f.live();
@@ -1763,6 +1457,7 @@ test("third review a peer frame on leaf reuse with an equal surviving split", as
   split.save(); f.report();
   await until(() => f.rooms.isLive(split.view), "surviving pane admitted normally");
   assert.deepEqual([split.text(), peer.text!.toString(), f.replica.allRecords[0].body], [next,"remote "+BODY,"remote "+BODY]);
+  assert.equal(nestedBind, false, "binding was always installed outside CodeMirror updates");
 });
 
 for (const filter of [true, false])
@@ -1799,7 +1494,7 @@ for (const filter of [true, false])
   });
 
 for (const event of ["source", "rename", "delete"])
-  test("third review event after stop starts waiting: " + event, async (t) => {
+  test("third review event after synchronous shutdown: " + event, async (t) => {
     const f = await fixture(t, { confirmDelayMs: null });
     const { controller } = await attach(t, f);
     await until(() => controller.isLiveNote(f.note.view), "bound before shutdown");
@@ -1807,18 +1502,19 @@ for (const event of ["source", "rename", "delete"])
     f.note.save();
     f.leaves.length = 0;
     controller.roomViewsChanged();
-    await until(() => f.calls("submit").length === 1, "flush sent");
+    await until(() => f.calls("submit").length === 1, "conditional checkpoint sent");
     controller.stop();
     try {
       if (event === "source") {
         f.leaves.push({ view: f.note.view, activeTime: 2 });
-        controller.roomViewsChanged(f.note.cm);
+        controller.roomViewsChanged();
         f.note.cm.dispatch({ changes: { from: YAML.length, insert: "B" } });
       } else if (event === "rename") {
         f.file.path = "Folder/else.md";
         controller.reportRename(f.file);
       } else controller.reportDelete(f.file);
-      await until(() => f.calls("room_leave").length === 1, "retiring flush ended at event", 400);
+      await until(() => f.calls("room_leave").length === 1, "closed without waiting for confirmation", 400);
+      assert.equal(f.client.link, "closed");
     } finally {
       f.replica.confirmAll();
     }
@@ -1944,6 +1640,7 @@ for (const when of ["before bind", "after bind"])
         await until(() => f.calls("room_leave").length === 1, "admission abandoned");
         await delay(30);
         rule.reported(f.fence.report());
+        rule.advance(15_000);
         assert.equal(rule.result, "hold", "concurrent append and deliberate file deletion conflict");
       } else {
         await until(() => peer.text!.toString() === "A note remote", "deletion crossed room");
@@ -2057,4 +1754,89 @@ for (const result of ["success", "refusal"]) test("unrelated note keeps typing a
     assert.equal(controller.isLiveNote(other.view), false);
     assert.equal(controller.isLiveNote(f.note.view), result === "success");
   } finally { old.release(); next.release(); controller.stop(); }
+});
+
+test("peer checkpoints inside the room wait after the tab releases its path", async t => {
+  const f = await fixture(t);
+  const peerClient = await f.peerClient();
+  const peer = await f.join(peerClient);
+  const rule = fileRule(t, f, await transport(peerClient));
+  const checkpoint = latch();
+  f.wire.mock.mockImplementation(async (...args) => {
+    if (args[0] === "submit") await checkpoint.wait;
+    return f.request(...args);
+  });
+  try {
+    f.report(); await f.live();
+    f.note.cm.dispatch({changes:{from:YAML.length,insert:"once "}});
+    await until(() => peer.text!.toString() === "once " + BODY, "peer holds unsaved typing");
+    f.note.save(); rule.file = f.note.text();
+    f.leaves.length = 0; f.rooms.viewsChanged();
+    assert.deepEqual(f.fence.report(), []);
+    rule.reported([]);
+    rule.advance(14_999);
+    assert.equal(rule.result, undefined);
+    await peer.flush();
+    await until(() => rule.result === "equal", "peer confirmation settled the waiting file");
+    checkpoint.release();
+    await until(() => f.calls("room_leave").length === 1, "local handle's conditional checkpoint settled");
+    rule.advance(1);
+    assert.equal(f.calls("submit").length, 1);
+    assert.deepEqual([f.replica.allRecords[0].body, peer.text!.toString(), rule.file],
+      ["once "+BODY, "once "+BODY, YAML+"once "+BODY]);
+  } finally { checkpoint.release(); }
+});
+
+test("the daemon retries a stale conditional file decision against the new revision", () => {
+  let record = "base", revision = 1, attempts = 0;
+  const rule = new RoomFileRule("note.md", "base!", "base", () => record, (body, expected) => {
+    attempts++;
+    // A peer confirmed exactly the file while this capture waited for its precondition.
+    record = "base!"; revision++;
+    if (revision !== expected) return false;
+    record = body; return true;
+  }, () => assert.fail("unexpected hold"), () => revision);
+  rule.reported([]);
+  rule.advance(14_999); assert.equal(attempts, 0);
+  rule.advance(1); assert.equal(attempts, 1); assert.equal(rule.result, undefined);
+  rule.confirmed(record);
+  assert.equal(rule.result, "equal"); assert.equal(record, "base!"); assert.equal(attempts, 1);
+});
+
+test("the daemon retains 32 recent hashes and holds uncertain or oversized continuations", () => {
+  const decide = (file: string, bodies: string[], removed = false) => {
+    let record = "K";
+    const rule = new RoomFileRule("note",file,"K",() => record,() => {},() => {});
+    for (const body of bodies) { record = body; rule.confirmed(body, removed); }
+    rule.reported([]); rule.advance(15_000);
+    return rule.result;
+  };
+  const bodies = Array.from({length:33}, (_,i) => String(i));
+  assert.equal(decide("1",bodies), "write");
+  assert.equal(decide("0",bodies), "hold");
+  assert.equal(decide("Kabc",["Ka"],true), "hold");
+  assert.equal(decide("K📝字",["K📝"]), "capture");
+  assert.equal(decide("K📝",["K📝字"]), "write");
+  assert.equal(decide("K📝".repeat(210_000),["K📝"]), "hold");
+});
+
+test("a late accepted join reports after its abandoned handle closes", async t => {
+  const f = await fixture(t);
+  let reports = 0;
+  const rooms = new NoteRooms(f.client, f.fence, () => {}, () => reports++);
+  const joined = latch(), reply = latch();
+  f.wire.mock.mockImplementation(async (...args) => {
+    const response = await f.request(...args);
+    if (args[0] === "room_join") { joined.release(); await reply.wait; }
+    return response;
+  });
+  try {
+    rooms.reported(f.fence.report()); await joined.wait;
+    f.note.cm.dispatch({changes:{from:YAML.length,insert:"saved "}});
+    rooms.viewsChanged(); f.note.save();
+    assert.equal(reports, 0);
+    reply.release();
+    await until(() => f.calls("room_leave").length === 1, "abandoned membership closed");
+    assert.equal(reports, 1, "the daemon can obtain its next clean report");
+  } finally { reply.release(); rooms.stop(); }
 });
