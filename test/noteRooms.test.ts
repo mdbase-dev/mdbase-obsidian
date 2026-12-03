@@ -226,7 +226,8 @@ for (const refusal of ["16 rooms", "16 members", "large body", "read-only"]) {
       for (let i = 0; i < 16; i++) await f.join(await f.peerClient());
     }
     f.report();
-    await until(() => f.calls("room_join").length > 0, "replica asked to admit note");
+    if (refusal !== "read-only") await until(() => f.calls("room_join").length > 0, "replica asked to admit note");
+    else assert.equal(f.calls("room_join").length, 0);
     await delay(30);
     assert.ok(!f.rooms.isLive(f.note.view));
     assert.equal(f.calls("presence_join").length, 0);
@@ -1848,4 +1849,219 @@ test("a late accepted join reports after its abandoned handle closes", async t =
     await until(() => f.calls("room_leave").length === 1, "abandoned membership closed");
     assert.equal(reports, 1, "the daemon can obtain its next clean report");
   } finally { reply.release(); rooms.stop(); }
+});
+
+test("fourth review known state: post-delete admission depends on the old pane surviving its deleted file", async t => {
+  const f = await fixture(t);
+  const {controller, reports} = await attach(t, f);
+  try {
+    await until(() => controller.isLiveNote(f.note.view), "first UUID bound");
+    f.replica.deleteElsewhere(f.record.id);
+    controller.reportDelete(f.file);
+    assert.equal(controller.isLiveNote(f.note.view), false);
+    const replacement = f.replica.seed({path:"note.md",body:BODY});
+    assert.notEqual(replacement.id,f.record.id);
+    const peer = await f.join(await f.peerClient(),replacement.id);
+    const count = reports.length;
+    await until(() => reports.length > count, "fresh post-delete report");
+    await delay(100);
+    const obsoleteBound = controller.isLiveNote(f.note.view);
+    f.note.cm.dispatch({changes:{from:YAML.length,insert:"old pane "}});
+    await delay(150);
+    await peer.flush();
+    const readback = await f.client.get(replacement.id,{include:{body:true}});
+    const observed = {obsoleteBound, peer:peer.text!.toString(), replacement:readback.body};
+    assert.deepEqual(observed,{obsoleteBound:true,peer:"old pane " + BODY,replacement:"old pane " + BODY});
+  } finally { controller.stop(); }
+});
+
+test("fourth review post-delete control: a replacement TFile at the same path may enter normally", async t => {
+  const f = await fixture(t);
+  const {controller} = await attach(t,f);
+  try {
+    await until(() => controller.isLiveNote(f.note.view),"old UUID bound");
+    f.replica.deleteElsewhere(f.record.id);
+    controller.reportDelete(f.file);
+    f.leaves.length=0;
+    const replacement=f.replica.seed({path:"note.md",body:BODY});
+    const fresh=editor(t,{path:PATH},YAML+BODY);
+    f.leaves.push({view:fresh.view,activeTime:2});
+    controller.roomViewsChanged();
+    await until(() => controller.isLiveNote(fresh.view),"new TFile admitted");
+    const peer=await f.join(await f.peerClient(),replacement.id);
+    fresh.cm.dispatch({changes:{from:YAML.length,insert:"new pane "}});
+    await until(() => peer.text!.toString()==="new pane "+BODY,"replacement received its own edit");
+    await peer.flush();
+    assert.equal((await f.client.get(replacement.id,{include:{body:true}})).body,"new pane "+BODY);
+  } finally {controller.stop();}
+});
+
+for (const missing of markers) test("fourth review pending save across downgrade missing "+missing, async t => {
+  const f = await fixture(t);
+  const {controller,reports}=await attach(t,f);
+  try {
+    await until(() => controller.isLiveNote(f.note.view),"bound before downgrade");
+    controller.afterSave();
+    const hello=f.client.hello;
+    t.mock.getter(f.client,"hello",()=>({...hello,features:hello.features.filter(x=>x!==missing)}));
+    const issued=reports.length;
+    f.replica.dropConnections();
+    await until(()=>reports.length>issued && f.client.link==="open","first report of downgraded connection");
+    const initial=reports.length;
+    await delay(420);
+    assert.equal(reports.length-initial,0,"legacy open report supersedes the pending modify report");
+  } finally {controller.stop();}
+});
+
+for (const options of [{role:"viewer" as const},{capabilities:["records.read"]}]) {
+  test("fourth review idle read-only link "+(options.role??"no edit grant"),async t=>{
+    const f=await fixture(t,options);
+    const {controller,reports}=await attach(t,f);
+    try {
+      assert.ok(reports.length, "open paths reported on the read-only connection");
+      await delay(1050);
+      const counts={joins:f.calls("room_join").length,leaves:f.calls("room_leave").length,
+        reports:reports.length,presence:f.calls("presence_join").length};
+      assert.deepEqual(counts, {joins:0, leaves:0, reports:1, presence:0});
+      assert.equal(f.calls("get").length, 0);
+    } finally {controller.stop();}
+  });
+}
+
+for(const reportBeforeLeave of [false,true]) test("fourth review save precedes matching checkpoint, extra report "+reportBeforeLeave,()=>{
+  let record="A";
+  const captures:string[]=[];
+  const rule=new RoomFileRule("note.md",record,record,()=>record,body=>{captures.push(body);record=body;},()=>assert.fail("unexpected hold"));
+  rule.file="AB"; // Save appended B before its checkpoint reaches the record.
+  record="AB";rule.confirmed(record,false);
+  if(reportBeforeLeave)rule.reported([{path:"note.md",dirty:false,buffer:hashText("AB")}]);
+  rule.file="A"; // User explicitly removed B after the agreement.
+  rule.left();
+  rule.reported([]);
+  rule.advance(15_000);
+  assert.deepEqual({decision:rule.result,record,file:rule.file,captures},{decision:"capture",record:"A",file:"A",captures:["A"]});
+});
+
+test("round 4b a read-only volume incident in hello skips admission", async t => {
+  const f = await fixture(t);
+  const hello = f.client.hello;
+  t.mock.getter(f.client, "hello", () => ({ ...hello, status: { ...hello.status, incidents: [{ kind: "read_only" as const }] } }));
+  const { controller, reports } = await attach(t, f);
+  try {
+    await delay(400);
+    assert.equal(reports.length, 1);
+    assert.equal(f.calls("get").length + f.calls("room_join").length, 0);
+  } finally { controller.stop(); }
+});
+
+for (const reason of ["volume became read-only", "peer text does not fit"]) {
+  test("round 4b a leave reports once and an independent event retries once: " + reason, async t => {
+    const volume = reason === "volume became read-only";
+    // MemoryReplica has no volume flag. Model the resulting room_join answer
+    // (writer=false) with its real non-writer room, while advertising an edit grant.
+    const f = await fixture(t, volume ? { role: "viewer" } : {}, "", YAML.trimEnd());
+    if (volume) {
+      const hello = f.client.hello;
+      t.mock.getter(f.client, "hello", () => ({ ...hello, grant: { ...hello.grant, role: "editor" as const } }));
+    } else {
+      const peer = await f.join(await f.peerClient());
+      peer.text!.insert(0, "cannot follow an EOF delimiter");
+      // Keep the peer's edit unconfirmed: the departing room's one checkpoint
+      // is refused. Otherwise close confirms the new body and ordinary
+      // admission already stops at its first record read.
+      f.wire.mock.mockImplementation(async (...args) => {
+        if (args[0] === "submit") f.replica.failNextWrite();
+        return f.request(...args);
+      });
+    }
+    const { controller, reports } = await attach(t, f);
+    try {
+      await until(() => f.calls("room_leave").length === 1, "accepted handle closed");
+      await delay(1050);
+      assert.deepEqual([reports.length, f.calls("room_join").length], [2, 1]);
+      controller.reportFenceSoon();
+      await until(() => f.calls("room_leave").length === 2, "one new attempt after layout change");
+      await delay(1050);
+      assert.deepEqual([reports.length, f.calls("room_join").length], [4, 2]);
+    } finally { controller.stop(); }
+  });
+}
+
+test("round 4b a surviving split joins automatically after the departing pane's checkpoint confirms", async t => {
+  const f = await fixture(t);
+  const split = editor(t, f.file, f.note.text());
+  f.leaves.push({ view: split.view, activeTime: 0 });
+  const { controller, reports } = await attach(t, f);
+  try {
+    await until(() => controller.isLiveNote(f.note.view), "initial binding");
+    f.replica.stallConfirmations();
+    for (const pane of [f.note, split]) {
+      pane.cm.dispatch({ changes: { from: YAML.length, insert: "once " } });
+      pane.save();
+    }
+    f.leaves.shift();
+    controller.roomViewsChanged();
+    controller.reportFenceSoon();
+    await until(() => f.client.ledger.getSnapshot().pending.length > 0 && reports.length > 1, "layout reported before confirmation");
+    assert.equal(controller.isLiveNote(split.view), false);
+    f.replica.stallConfirmations(false);
+    f.replica.confirmAll();
+    await until(() => controller.isLiveNote(split.view), "confirmation alone readmitted the surviving pane");
+    assert.equal(f.calls("room_join").length, 2);
+    assert.equal(f.replica.allRecords[0].body, "once " + BODY);
+  } finally { f.replica.stallConfirmations(false); f.replica.confirmAll(); controller.stop(); }
+});
+
+test("round 4b a Source layout report can admit while a claims-only Reading report is in flight", async t => {
+  const f = await fixture(t);
+  const { controller, report } = await attach(t, f);
+  const pending = latch();
+  try {
+    await until(() => controller.isLiveNote(f.note.view), "bound");
+    let issued = 0;
+    report.mock.mockImplementation(async () => { if (++issued === 1) await pending.wait; });
+    f.note.view.getMode = () => "preview";
+    controller.roomViewsChanged();
+    await until(() => issued === 1, "claims-only report in flight");
+    f.note.view.getMode = () => "source";
+    controller.roomViewsChanged();
+    controller.reportFenceSoon();
+    await until(() => controller.isLiveNote(f.note.view), "Source layout readmitted the pane");
+    pending.release();
+    await delay(20);
+    assert.equal(f.calls("room_join").length, 2);
+  } finally { pending.release(); controller.stop(); }
+});
+
+test("round 4b the good save report after a refused claim admits again", async t => {
+  const f = await fixture(t);
+  const { controller, report } = await attach(t, f);
+  try {
+    await until(() => controller.isLiveNote(f.note.view), "first binding");
+    let reports = 0;
+    report.mock.mockImplementation(async () => { if (++reports === 1) throw Error("editor_path_claimed"); });
+    controller.reportRename();
+    await until(() => reports === 2, "successful claims-only report after refusal");
+    assert.equal(controller.isLiveNote(f.note.view), false);
+    controller.afterSave();
+    await until(() => controller.isLiveNote(f.note.view), "successful save report admitted again");
+    assert.equal(f.calls("room_join").length, 2);
+  } finally { controller.stop(); }
+});
+
+for (const first of ["leave", "layout"]) test("round 4b a scheduled layout report may admit when first trigger is " + first, async t => {
+  const f = await fixture(t);
+  const split = editor(t, f.file, f.note.text());
+  f.leaves.push({ view: split.view, activeTime: 0 });
+  const { controller, reports } = await attach(t, f);
+  try {
+    await until(() => controller.isLiveNote(f.note.view), "initial pane bound");
+    f.leaves.shift();
+    if (first === "layout") controller.reportFenceSoon();
+    controller.roomViewsChanged();
+    await until(() => f.calls("room_leave").length === 1, "leave requested its report");
+    if (first === "leave") controller.reportFenceSoon();
+    await until(() => controller.isLiveNote(split.view), "one coalesced report admitted the split");
+    assert.equal(reports.length, 2);
+  } finally { controller.stop(); }
 });
