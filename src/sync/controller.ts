@@ -422,7 +422,7 @@ export class SyncController {
       }
       const fence = new EditorFence(this.host.workspace(), prefix);
       this.client = client;
-      this.reportOpenNotes = () => sdk.reportFence(client, fence.report());
+      this.reportOpenNotes = () => client.reportFence(fence.report());
       client.offerFence(async (request) => {
         if (this.client !== client || client.link !== "open") throw new Error("The editor fence is unavailable");
         return fence.apply(request);

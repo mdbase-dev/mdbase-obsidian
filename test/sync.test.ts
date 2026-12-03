@@ -9,10 +9,10 @@ import { describeFailure } from "../src/sync/native/failures";
 import { differingLines, nameFromLink, syncNowSummary } from "../src/workspace/syncPane";
 import type { ActivityKind } from "../src/sync/native/device";
 
-test("the lazy daemon link exposes the packaged connection functions and the session-scoped report", async () => {
+test("the lazy daemon link exposes the packaged connection functions", async () => {
   const link = await import("../src/sync/daemonSdk");
   const sdk = await import("@mdbase-dev/sdk/thin-client");
-  assert.deepEqual(Object.keys(link).sort(), ["connect", "loadOrCreateClientKey", "localLinkConnector", "reportFence"]);
+  assert.deepEqual(Object.keys(link).sort(), ["connect", "loadOrCreateClientKey", "localLinkConnector"]);
   assert.equal(link.connect, sdk.connect);
   assert.equal(link.loadOrCreateClientKey, sdk.loadOrCreateClientKey);
   assert.equal(link.localLinkConnector, sdk.localLinkConnector);
@@ -261,11 +261,7 @@ test("the daemon link reclaims immediately on every open, debounces changes, and
   let apply!: Parameters<MdbaseClient["offerFence"]>[0];
   const client = {
     link: "open" as MdbaseClient["link"],
-    call: async (method: string, params: Parameters<typeof sdk.wire.fenceReport.dec>[0], options: { retry: boolean }) => {
-      assert.equal(method, "fence_report");
-      assert.equal(options.retry, false, "an old snapshot must never replay after the next open report");
-      reports.push(sdk.wire.fenceReport.dec(params).open);
-    },
+    reportFence: async (open: FenceEntry[]) => { reports.push(open); },
     offerFence: (handler: typeof apply) => { apply = handler; },
     onLink: (listener: typeof onLink) => { onLink = listener; return () => {}; },
     onStatus: () => () => {}, onHolds: () => () => {}, onConflicts: () => () => {},
