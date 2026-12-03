@@ -173,9 +173,6 @@ export class EditorFence {
   /** A live room owns exactly one of a file's editors. */
   boundView?: (file: NonNullable<MarkdownViewLike["file"]>) => MarkdownViewLike | undefined;
 
-  /** Keep a closing room claimed until its last checkpoint settles. */
-  finishing?: ReadonlyMap<string, string>;
-
   private fencedViews(path?: string): Map<string, MarkdownViewLike[]> {
     const groups = this.viewsByPath(path);
     if (this.boundView) {
@@ -189,16 +186,11 @@ export class EditorFence {
 
   /** Every open note in the collection with its dirty flag and buffer hash. */
   report(): FenceEntry[] {
-    const groups = this.fencedViews();
-    const entries = Array.from(groups, ([path, views]) => ({
+    return Array.from(this.fencedViews(), ([path, views]) => ({
       path,
       dirty: views.some(view => this.dirty(view)),
       buffer: hashText(this.answeringView(views).getViewData()),
     }));
-    for (const [path, buffer] of this.finishing ?? []) {
-      if (!groups.has(path)) entries.push({ path, buffer, dirty: false });
-    }
-    return entries;
   }
 
   /** Obsidian replays an edit made through one source editor across the note's splits. */

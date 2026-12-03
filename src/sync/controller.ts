@@ -17,7 +17,6 @@ import { folderHost } from "./ownership";
 import type NativeSync from "./native/plugin";
 import type { DirectFailure, MergePrompt, NativeView, SyncTotals } from "./native/plugin";
 import type { ActivityEntry, CollectionInclusion, DeviceFilter } from "./native/device";
-import type { EditorView } from "@codemirror/view";
 import type { NoteRooms } from "./noteRooms";
 import { EditorFence, supportsFileRooms, type WorkspaceLike } from "./editorFence";
 
@@ -151,6 +150,7 @@ export class SyncController {
   private linkAttempt = 0;
   private clientStops: (() => void)[] = [];
   private rooms?: NoteRooms;
+  private reportVersion = 0;
   private saveReport: number | undefined;
   private reportOpenNotes: (() => Promise<void>) | null = null;
   private fenceTimer: number | null = null;
@@ -426,42 +426,42 @@ export class SyncController {
       }
       const fence = new EditorFence(this.host.workspace(), prefix);
       this.client = client;
-      let rooms: NoteRooms | undefined;
       let connection = 0;
-      let reportVersion = 0;
       this.reportOpenNotes = async () => {
         const issuedOn = connection;
-        const version = ++reportVersion;
-        const current = () => this.client === client && version === reportVersion && client.link === "open";
-        rooms?.viewsChanged();
+        const version = ++this.reportVersion;
+        const current = () => this.client === client && version === this.reportVersion && client.link === "open";
+        this.rooms?.viewsChanged();
         const entries = fence.report();
         try { await client.reportFence(entries); }
         catch (error) {
-          if (issuedOn === connection) rooms?.reported([]);
+          if (this.client === client && issuedOn === connection) {
+            this.reportVersion++;
+            this.rooms?.reported([]);
+          }
           throw error;
         }
         if (!current() || !supportsFileRooms(client)) return;
-        if (!rooms) {
+        if (!this.rooms) {
           const { NoteRooms } = await import("./noteRooms");
           if (!current()) return;
           this.clientStops.push(client.ledger.subscribe(() => { if (this.reportsRooms()) this.reportFenceSoon(); }));
-          this.rooms = rooms = new NoteRooms(client, fence, () => {
+          this.rooms = new NoteRooms(client, fence, () => {
             for (const listener of this.listeners) listener();
           }, () => { if (this.client === client) this.reportFenceSoon(); });
         }
-        rooms.reported(entries);
+        this.rooms.reported(entries);
       };
       client.offerFence(async (request) => {
-        if (client.link !== "open" || (this.client !== client && !rooms?.isFlushing(request.path)))
+        if (client.link !== "open" || this.client !== client)
           throw new Error("The editor fence is unavailable");
-        rooms?.viewsChanged();
         return fence.apply(request);
       });
       const onLink = (state: MdbaseClient["link"]) => {
-        connection++;
-        reportVersion++;
-        if (!supportsFileRooms(client)) rooms?.reported([]);
         if (this.client !== client) return;
+        connection++;
+        this.reportVersion++;
+        if (!supportsFileRooms(client)) this.rooms?.reported([]);
         this.set({ link: state === "open" ? "open" : state === "reconnecting" ? "connecting" : "failed" });
         if (state === "open") void this.reportFence();
       };
@@ -474,9 +474,8 @@ export class SyncController {
         client.onHolds((holds) => this.set({ holds: holds.map(heldFile) })),
         client.onConflicts((entries) => void this.showMerged(client, entries)),
         () => {
-          const close = () => { offLink(); client.close(); };
-          if (rooms) void rooms.stop().finally(close);
-          else close();
+          offLink();
+          client.close();
         },
       );
       onLink(client.link); // onLink only subscribes to later transitions.
@@ -506,6 +505,7 @@ export class SyncController {
     window.clearTimeout(this.saveReport);
     this.saveReport = undefined;
     this.client = null;
+    this.rooms?.stop();
     this.rooms = undefined;
     for (const stop of this.clientStops.splice(0)) stop();
     this.clientFor = null;
@@ -522,9 +522,8 @@ export class SyncController {
     return this.rooms?.isLive(view) ?? false;
   }
 
-  roomViewsChanged(focused?: EditorView): void {
-    if (focused) this.rooms?.viewsChanged(focused);
-    else if (this.rooms) queueMicrotask(() => this.rooms?.viewsChanged());
+  roomViewsChanged(): void {
+    if (this.rooms) queueMicrotask(() => this.rooms?.viewsChanged());
   }
 
   private reportsRooms(): boolean {
@@ -533,13 +532,15 @@ export class SyncController {
   }
 
   reportDelete(file: { path: string }): void {
-    this.rooms?.viewsChanged(undefined, file);
-    if (this.reportsRooms()) this.reportFenceSoon();
+    this.reportVersion++;
+    this.rooms?.viewsChanged(file);
+    if (this.client && supportsFileRooms(this.client)) this.reportFenceSoon();
   }
 
   reportRename(file?: { path: string }): void {
-    if (file) this.rooms?.viewsChanged(undefined, file);
-    if (this.reportsRooms()) void this.reportFence();
+    this.reportVersion++;
+    if (file) this.rooms?.viewsChanged(file);
+    if (this.client && supportsFileRooms(this.client)) void this.reportFence();
   }
 
   afterSave(): void {

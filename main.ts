@@ -1,4 +1,3 @@
-import { EditorView } from "@codemirror/view";
 import { RECOVERY_EXTENSION } from "./src/sync/recoveryFile";
 import { plural, t } from "@lingui/core/macro";
 import { activateLanguage } from "./src/i18n/runtime";
@@ -275,9 +274,6 @@ export default class MdbasePlugin extends Plugin {
       // Obsidian can emit editor-change inside a CodeMirror update.
       this.syncController.roomViewsChanged();
     };
-    this.registerEditorExtension(EditorView.domEventHandlers({
-      focus: (_event, cm) => this.syncController.roomViewsChanged(cm),
-    }));
     this.registerEvent(this.app.workspace.on("layout-change", reportOpenNotes));
     this.registerEvent(this.app.workspace.on("file-open", reportOpenNotes));
     this.registerEvent(this.app.workspace.on("editor-change", reportOpenNotes));

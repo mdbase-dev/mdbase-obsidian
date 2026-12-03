@@ -306,6 +306,15 @@ test("presence publishes and clears selection, draws and removes a peer's cursor
   assert.match(caret()!.style.getPropertyValue("--room-peer"), /^#[\da-f]{6}$/);
   f.note.cm.dispatch({ selection: { anchor: 1 } });
   await until(() => selection() === null, "YAML selection cleared");
+  f.note.cm.dispatch({selection:{anchor:YAML.length + 1}});
+  await until(() => !!selection(),"selection published again");
+  const follower = editor(t,f.file,f.note.text());
+  f.leaves.push({view:follower.view,activeTime:2});
+  follower.cm.focus();
+  follower.cm.dispatch({selection:{anchor:YAML.length + 1}});
+  await until(() => selection() === null,"leaving the bound pane clears its selection");
+  assert.ok(caret());
+  assert.equal(follower.cm.dom.querySelector(".cm-roomCaret"),null);
   await other.presence.leave(f.record.id);
   await until(() => !caret(), "departed peer removed");
 
@@ -1303,7 +1312,7 @@ test("a plain save after the room closes is captured after the wait with the pat
 test("file rule compares once after a release or a clean report matching the saved file", () => {
   for (const [file, record, prior, expected] of [
     ["new", "new", "", "equal"], ["past", "other", "past", "write"], ["base x", "base bx", "", "write"],
-    ["replacement", "base", "", "capture"], ["base abc", "base ac", "", "capture"], ["mine", "theirs", "other", "hold"],
+    ["replacement", "base", "", "capture"], ["bas", "base", "", "capture"], ["base abc", "base ac", "", "capture"], ["mine", "theirs", "other", "hold"],
   ]) {
     let captures = 0, holds = 0;
     const rule = new RoomFileRule("note.md", YAML + file, "base", () => record, () => { captures++; }, () => { holds++; });
@@ -1425,10 +1434,10 @@ test("third review a peer frame on leaf reuse with an equal surviving split", as
   let updating = false, nestedBind = false;
   const manager = f.rooms as unknown as { bind(note: unknown): void };
   const bind = manager.bind.bind(manager);
-  t.mock.method(manager,"bind", note => { nestedBind ||= updating; bind(note); });
+  t.mock.method(manager,"bind", (note: unknown) => { nestedBind ||= updating; bind(note); });
   for (const cm of [f.note.cm, split.cm]) {
     const update = cm.update.bind(cm);
-    t.mock.method(cm,"update", transactions => {
+    t.mock.method(cm,"update", (transactions: readonly Transaction[]) => {
       updating = true;
       try { update(transactions); } finally { updating = false; }
     });
