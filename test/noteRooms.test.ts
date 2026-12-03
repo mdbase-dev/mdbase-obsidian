@@ -14,6 +14,7 @@ import * as sdk from "@mdbase-dev/sdk/thin-client";
 import { bodyFrom, NoteRooms, roomCursors, roomTextFits } from "../src/sync/noteRooms";
 import { EditorFence, hashText, type FenceEntry, type MarkdownViewLike } from "../src/sync/editorFence";
 import MdbasePlugin from "../main";
+import { RoomFileRule } from "./roomFileRule";
 import { SyncController } from "../src/sync/controller";
 
 const dom = new JSDOM("<!doctype html><body></body>", { pretendToBeVisual: true });
@@ -112,6 +113,24 @@ async function fixture(t: TestContext, options: MemoryReplicaOptions = {}, body 
   });
   const live = () => until(() => rooms.isLive(note.view), "plugin bound");
   return { replica, connector, record, client, session, request, wire, calls, file, note, leaves, fence, rooms, report, peerClient, join, workspace, live };
+}
+
+// Observe confirmed room entries and the replica's accepted leave. Tests drive
+// file saves and fence acknowledgements independently of the editor buffer.
+function fileRule(t: TestContext, f: Awaited<ReturnType<typeof fixture>>) {
+  const rule = new RoomFileRule("note.md", f.note.text(), f.replica.allRecords[0].body,
+    () => f.replica.allRecords[0].body, body => f.replica.editElsewhere(f.record.id, { body }),
+    () => f.replica.hold(f.record.id));
+  t.after(f.session.onPush("room_entry", payload => {
+    if (payload instanceof Map) rule.confirmed(payload.get(3) ?? f.replica.allRecords[0].body);
+  }));
+  const request = f.session.request.bind(f.session);
+  t.mock.method(f.session, "request", async (...args: Parameters<typeof request>) => {
+    const result = await request(...args);
+    if (args[0] === "room_leave") rule.left();
+    return result;
+  });
+  return rule;
 }
 
 test("live typing converges before checkpoint, remote typing survives undo, YAML follows Core", async t => {
@@ -842,23 +861,18 @@ for (const order of ["checkpoint first", "capture first"]) test("orderly view cl
   const checkpoint = latch();
   const left = latch();
   const confirmed = BODY + " once";
-  let held = false;
+  const rule = fileRule(t, f);
   const reports: FenceEntry[][] = [];
   const report = async (entries: FenceEntry[]) => {
     reports.push(entries);
-    if (held && entries.length === 0) {
-      // The daemon compares the last saved file as soon as this path disappears.
-      if (f.replica.allRecords[0].body !== confirmed) f.replica.editElsewhere(f.record.id, { body: confirmed });
-      left.release();
-    }
-    held = entries.length > 0;
+    rule.reported(entries);
+    if (!entries.length) left.release();
   };
   const connection = await attach(t, f);
   const { controller } = connection;
   connection.report.mock.mockImplementation(report);
   try {
     await until(() => controller.isLiveNote(f.note.view), "bound");
-    held = true;
     const original = f.request;
     f.wire.mock.mockImplementation(async (...args) => {
       if (args[0] === "submit") await checkpoint.wait;
@@ -866,17 +880,19 @@ for (const order of ["checkpoint first", "capture first"]) test("orderly view cl
     });
     f.note.cm.dispatch({ changes: { from: f.note.cm.state.doc.length, insert: " once" } });
     f.note.save();
+    rule.file = f.note.text();
     f.leaves.length = 0;
     controller.roomViewsChanged();
     controller.reportFenceSoon();
     await until(() => f.calls("submit").length > 0, "checkpoint attempted");
     await until(() => reports.length > 0, "debounced report ran");
     assert.deepEqual(reports[0], [{ path: "note.md", dirty: false, buffer: hashText(f.note.text()) }]);
-    if (order === "capture first") await until(() => !held, "flush timed out before capture", 4600);
+    if (order === "capture first") await until(() => rule.result === "capture", "flush timed out before capture", 4600);
     checkpoint.release();
     await left.wait;
     await until(() => f.calls("room_leave").length === 1, "closed");
     await delay(60);
+    assert.equal(rule.result, order === "checkpoint first" ? "equal" : "capture");
     assert.equal(f.replica.allRecords[0].body, confirmed);
     assert.equal(f.calls("submit").length, 1, "a closed handle never retries");
   } finally { checkpoint.release(); controller.stop(); }
@@ -1438,4 +1454,94 @@ for (const event of ["hold", "conflict", "body", "move"]) test("record event jus
       assert.equal(f.note.text(), YAML + (event === "body" ? "different" : BODY));
     }
   } finally { controller.stop(); }
+});
+
+test("second review a peer edits after the final saved buffer and before the final checkpoint", async t => {
+  const f = await fixture(t);
+  f.replica.stallConfirmations();
+  const peer = await f.join(await f.peerClient());
+  const { controller, report } = await attach(t,f);
+  const rule = fileRule(t,f);
+  let released = false;
+  try {
+    await until(() => controller.isLiveNote(f.note.view),"bound");
+    f.note.cm.dispatch({changes:{from:f.note.cm.state.doc.length,insert:" A"}});
+    await until(() => peer.text!.toString() === BODY + " A","A reached peer");
+    f.note.save();
+    rule.file = f.note.text();
+    report.mock.mockImplementation(async entries => {
+      rule.reported(entries);
+      released ||= !entries.some(e => e.path === "note.md");
+    });
+    f.leaves.length = 0;
+    controller.roomViewsChanged();
+    controller.reportFenceSoon();
+    await until(() => f.client.ledger.getSnapshot().pending.length > 0,"pending checkpoint A");
+    peer.text!.insert(peer.text!.length," B");
+    // Keep the surviving writer caught up; there is no outage or delayed peer checkpoint.
+    const flushed = peer.flush();
+    f.replica.stallConfirmations(false);
+    f.replica.confirmAll();
+    await flushed;
+    await until(() => f.replica.allRecords[0].body === BODY + " A B","peer edit confirmed before hand-back");
+    await until(() => released,"path withdrawn",5000);
+    await delay(50);
+    assert.equal(rule.result, "write");
+    assert.equal(rule.file, YAML + BODY + " A B");
+    assert.equal(f.replica.allRecords[0].body, BODY + " A B");
+  } finally { f.replica.stallConfirmations(false); f.replica.confirmAll(); controller.stop(); }
+});
+
+
+test("second review plain save during a pending flush must reach capture in both modes", async t => {
+  const f = await fixture(t);
+  f.replica.stallConfirmations();
+  const {controller,report} = await attach(t,f);
+  const entries: string[][] = [];
+  const rule = fileRule(t,f);
+  report.mock.mockImplementation(async report => {
+    entries.push(report.map(e => e.path));
+    rule.reported(report);
+  });
+  try {
+    await until(() => controller.isLiveNote(f.note.view),"initial binding");
+    f.note.cm.dispatch({changes:{from:f.note.cm.state.doc.length,insert:" A"}});
+    f.note.save();
+    f.note.view.getMode = () => "preview";
+    controller.roomViewsChanged();
+    await until(() => f.client.ledger.getSnapshot().pending.length > 0,"outgoing checkpoint being confirmed");
+    f.note.view.getMode = () => "source";
+    controller.roomViewsChanged();
+    f.note.cm.dispatch({changes:{from:f.note.cm.state.doc.length,insert:" B"}});
+    f.note.save(); rule.file = f.note.text();
+    controller.afterSave(); await until(() => entries.length > 0,"reported new save");
+    f.replica.stallConfirmations(false); f.replica.confirmAll();
+    await until(() => f.calls("room_leave").length > 0,"checkpoint finished and room closed");
+    await until(() => rule.result === "capture","clean report after room departure");
+    await delay(340);
+    assert.ok(entries.every(e => e.includes("note.md")), "claim stayed held across the leave");
+    assert.equal(f.replica.allRecords[0].body,BODY + " A B");
+  } finally { f.replica.stallConfirmations(false); f.replica.confirmAll(); controller.stop(); }
+});
+
+
+test("file rule compares once after a release or a clean report matching the saved file", () => {
+  for (const [file, record, prior, expected] of [
+    ["new", "new", "", "equal"], ["past", "other", "past", "write"], ["ax", "abx", "", "write"],
+    ["replacement", "base", "", "capture"], ["abc", "ac", "", "capture"], ["mine", "theirs", "other", "hold"],
+  ]) {
+    let captures = 0, holds = 0;
+    const rule = new RoomFileRule("note.md", YAML + file, "base", () => record, () => { captures++; }, () => { holds++; });
+    if (prior) rule.confirmed(prior);
+    if (record !== "base") rule.confirmed(record);
+    const clean = {path:"note.md", buffer:hashText(rule.file), dirty:false};
+    rule.reported([clean]);
+    rule.left();
+    rule.reported([{...clean, dirty:true}]); rule.reported([{...clean, buffer:hashText("old")}]);
+    assert.equal(rule.result, undefined);
+    rule.reported([clean]); rule.reported([]);
+    assert.equal(rule.result,expected);
+    assert.equal(captures,Number(expected === "capture")); assert.equal(holds,Number(expected === "hold"));
+    assert.equal(rule.file, YAML + (expected === "write" ? record : file));
+  }
 });
