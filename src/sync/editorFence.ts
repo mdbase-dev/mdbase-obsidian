@@ -17,7 +17,6 @@ import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 
 /** The parts of Obsidian's `Editor` used. Offsets are UTF-16 code units. */
 export interface EditorLike {
-  getValue(): string;
   offsetToPos(offset: number): { line: number; ch: number };
   transaction(tx: { changes: { from: { line: number; ch: number }; to?: { line: number; ch: number }; text: string }[] }, origin?: string): void;
 }
@@ -26,13 +25,22 @@ export interface EditorLike {
 export interface MarkdownViewLike {
   file: { path: string } | null;
   editor: EditorLike;
+  getViewData(): string;
+  getMode(): string;
   dirty?: unknown;
   saving?: unknown;
   lastSavedData?: unknown;
 }
 
+interface MarkdownLeafLike {
+  view: unknown;
+  // Obsidian timestamps activation on the leaf, outside its public declarations.
+  activeTime?: number;
+}
+
 export interface WorkspaceLike {
-  getLeavesOfType(type: "markdown"): { view: unknown }[];
+  getLeavesOfType(type: "markdown"): MarkdownLeafLike[];
+  getMostRecentLeaf?(): MarkdownLeafLike | null;
 }
 
 /** One `fence_report` entry. `buffer` is `sha256:<hex>`. */
@@ -56,7 +64,7 @@ export const hashText = (text: string): string => `sha256:${bytesToHex(sha256(ut
 
 function asView(value: unknown): MarkdownViewLike | null {
   const view = value as MarkdownViewLike;
-  return view && typeof view === "object" && view.editor && typeof view.editor.getValue === "function" && view.file ? view : null;
+  return view && typeof view === "object" && view.file ? view : null;
 }
 
 /** Convert Unicode-scalar offsets in `text` to UTF-16 offsets. */
@@ -128,7 +136,12 @@ export class EditorFence {
 
   private views(vaultPath?: string): MarkdownViewLike[] {
     const out: MarkdownViewLike[] = [];
-    for (const leaf of this.workspace.getLeavesOfType("markdown")) {
+    const recent = this.workspace.getMostRecentLeaf?.();
+    const recency = (leaf: MarkdownLeafLike) => typeof leaf.activeTime === "number" && Number.isFinite(leaf.activeTime)
+      ? leaf.activeTime : leaf === recent ? Infinity : 0;
+    // Stable ordering keeps the first matching leaf when neither has been active.
+    const leaves = this.workspace.getLeavesOfType("markdown").slice().sort((a, b) => recency(b) - recency(a));
+    for (const leaf of leaves) {
       const view = asView(leaf.view);
       if (view && (vaultPath === undefined || view.file?.path === vaultPath)) out.push(view);
     }
@@ -141,7 +154,7 @@ export class EditorFence {
    */
   private dirty(view: MarkdownViewLike): boolean {
     if (typeof view.lastSavedData !== "string") return true;
-    return view.dirty === true || view.saving === true || view.editor.getValue() !== view.lastSavedData;
+    return view.dirty !== false || view.saving !== false || view.getViewData() !== view.lastSavedData;
   }
 
   /** Every open note in the collection with its dirty flag and buffer hash. */
@@ -152,31 +165,26 @@ export class EditorFence {
       if (path === null) continue;
       const entry = out.get(path);
       const dirty = this.dirty(view) || (entry?.dirty ?? false);
-      out.set(path, { path, dirty, buffer: entry?.buffer ?? hashText(view.editor.getValue()) });
+      out.set(path, { path, dirty, buffer: entry?.buffer ?? hashText(view.getViewData()) });
     }
     return [...out.values()];
   }
 
-  /** Apply a change to every open buffer of the note whose content is the change's base. */
+  /** Obsidian replays edits across splits. Only the most recent view answers. */
   apply(request: FenceRequest): FenceOutcome {
-    const views = this.views(this.toVault(request.path));
-    if (!views.length) return { outcome: "not_open" };
-    for (const view of views) {
-      const before = view.editor.getValue();
-      const hash = hashText(before);
-      if (hash === request.expected) continue; // a split view of the same note already has it
-      if (hash !== request.base) return { outcome: "buffer_changed", buffer: before };
-      let next: string;
-      try {
-        next = applyScalarEdits(before, request.edits);
-      } catch {
-        return { outcome: "buffer_changed", buffer: before };
-      }
-      if (hashText(next) !== request.expected) return { outcome: "buffer_changed", buffer: before };
-      const change = minimalChange(before, next);
-      if (change) {
-        view.editor.transaction({ changes: [{ from: view.editor.offsetToPos(change.from), to: view.editor.offsetToPos(change.to), text: change.text }] }, "mdbase.sync");
-      }
+    const [view] = this.views(this.toVault(request.path));
+    if (!view) return { outcome: "not_open" };
+    const before = view.getViewData();
+    const hash = hashText(before);
+    if (hash === request.expected) return { outcome: "applied" };
+    if (hash !== request.base) return { outcome: "buffer_changed", buffer: before };
+    const next = applyScalarEdits(before, request.edits);
+    if (hashText(next) !== request.expected) return { outcome: "buffer_changed", buffer: before };
+    // In Reading view, editor is the hidden source editor, not the buffer Obsidian saves.
+    if (view.getMode() !== "source") throw new Error("The open note is in Reading view");
+    const change = minimalChange(before, next);
+    if (change) {
+      view.editor.transaction({ changes: [{ from: view.editor.offsetToPos(change.from), to: view.editor.offsetToPos(change.to), text: change.text }] }, "mdbase.sync");
     }
     return { outcome: "applied" };
   }
