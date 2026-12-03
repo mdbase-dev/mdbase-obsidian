@@ -150,9 +150,9 @@ export class SyncController {
   private linkAttempt = 0;
   private clientStops: (() => void)[] = [];
   private rooms?: NoteRooms;
-  private reportVersion = 0;
+  private reporting?: { admit: boolean };
   private saveReport: number | undefined;
-  private reportOpenNotes: (() => Promise<void>) | null = null;
+  private reportOpenNotes: ((admit: boolean) => Promise<void>) | null = null;
   private fenceTimer: number | null = null;
   private signInDeadline = 0;
   /** An SDK host being torn down; no new one starts until it has let go. */
@@ -427,30 +427,41 @@ export class SyncController {
       const fence = new EditorFence(this.host.workspace(), prefix);
       this.client = client;
       let connection = 0;
-      this.reportOpenNotes = async () => {
+      this.reportOpenNotes = async admit => {
         const issuedOn = connection;
-        const version = ++this.reportVersion;
-        const current = () => this.client === client && version === this.reportVersion && client.link === "open";
+        // The latest answer supplies the evidence. It also carries any
+        // admission requested by a previous report that it overtook.
+        const report = { admit: admit || this.reporting?.admit === true };
+        this.reporting = report;
+        const current = () => this.client === client && this.reporting === report && client.link === "open";
         this.rooms?.viewsChanged();
         const entries = fence.report();
         try { await client.reportFence(entries); }
         catch (error) {
           if (this.client === client && issuedOn === connection) {
-            this.reportVersion++;
+            this.reporting = undefined;
             this.rooms?.reported([]);
           }
           throw error;
         }
-        if (!current() || !supportsFileRooms(client)) return;
+        if (!current()) return;
+        if (!supportsFileRooms(client)) { this.reporting = undefined; return; }
         if (!this.rooms) {
           const { NoteRooms } = await import("./noteRooms");
           if (!current()) return;
-          this.clientStops.push(client.ledger.subscribe(() => { if (this.reportsRooms()) this.reportFenceSoon(); }));
+          const ledger = client.ledger;
+          let restored = ledger.getSnapshot().restored;
+          this.clientStops.push(ledger.subscribe(() => {
+            const ready = ledger.getSnapshot().restored;
+            if (this.reportsRooms()) this.reportFenceSoon(ready && !restored);
+            restored = ready;
+          }));
           this.rooms = new NoteRooms(client, fence, () => {
             for (const listener of this.listeners) listener();
-          }, () => { if (this.client === client) this.reportFenceSoon(); });
+          }, () => { if (this.client === client) this.reportFenceSoon(false); });
         }
-        this.rooms.reported(entries);
+        this.reporting = undefined;
+        this.rooms.reported(entries, report.admit);
       };
       client.offerFence(async (request) => {
         if (client.link !== "open" || this.client !== client)
@@ -459,8 +470,9 @@ export class SyncController {
       });
       const onLink = (state: MdbaseClient["link"]) => {
         if (this.client !== client) return;
+        this.clearSaveReport();
         connection++;
-        this.reportVersion++;
+        this.reporting = undefined;
         if (!supportsFileRooms(client)) this.rooms?.reported([]);
         this.set({ link: state === "open" ? "open" : state === "reconnecting" ? "connecting" : "failed" });
         if (state === "open") void this.reportFence();
@@ -501,9 +513,9 @@ export class SyncController {
 
   private closeLink(): void {
     this.linkAttempt++;
+    this.reporting = undefined;
     this.clearFenceTimer();
-    window.clearTimeout(this.saveReport);
-    this.saveReport = undefined;
+    this.clearSaveReport();
     this.client = null;
     this.rooms?.stop();
     this.rooms = undefined;
@@ -511,6 +523,11 @@ export class SyncController {
     this.clientFor = null;
     this.reportOpenNotes = null;
     if (this.snapshotValue.link !== "off" && this.snapshotValue.link !== "declined") this.set({ link: "off", live: null, merged: [] });
+  }
+
+  private clearSaveReport(): void {
+    window.clearTimeout(this.saveReport);
+    this.saveReport = undefined;
   }
 
   private clearFenceTimer(): void {
@@ -532,13 +549,13 @@ export class SyncController {
   }
 
   reportDelete(file: { path: string }): void {
-    this.reportVersion++;
+    this.reporting = undefined;
     this.rooms?.viewsChanged(file);
     if (this.client && supportsFileRooms(this.client)) this.reportFenceSoon();
   }
 
   reportRename(file?: { path: string }): void {
-    this.reportVersion++;
+    this.reporting = undefined;
     if (file) this.rooms?.viewsChanged(file);
     if (this.client && supportsFileRooms(this.client)) void this.reportFence();
   }
@@ -553,21 +570,23 @@ export class SyncController {
     }, 300);
   }
 
-  private async reportFence(): Promise<void> {
+  private async reportFence(admit = true): Promise<void> {
     this.clearFenceTimer();
     if (this.client?.link !== "open" || !this.reportOpenNotes) return;
     try {
-      await this.reportOpenNotes();
+      await this.reportOpenNotes(admit);
     } catch (error) {
       console.warn("mdbase: could not report open notes", error);
     }
   }
 
   /** Call when open notes, or their unsaved state, may have changed. */
-  reportFenceSoon(): void {
-    if (this.client?.link !== "open") return;
+  reportFenceSoon(admit = true): void {
+    // A leave needs a fresh claim report. Only an independent change can
+    // start another join, so preserve any report already scheduled for one.
+    if (this.client?.link !== "open" || (!admit && this.fenceTimer !== null)) return;
     this.clearFenceTimer();
-    this.fenceTimer = window.setTimeout(() => void this.reportFence(), 300);
+    this.fenceTimer = window.setTimeout(() => void this.reportFence(admit), 300);
   }
 
   private readonly paths = new Map<string, string>();

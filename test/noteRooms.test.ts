@@ -227,9 +227,9 @@ for (const refusal of ["16 rooms", "16 members", "large body", "read-only"]) {
     }
     f.report();
     if (refusal !== "read-only") await until(() => f.calls("room_join").length > 0, "replica asked to admit note");
-    else assert.equal(f.calls("room_join").length, 0);
     await delay(30);
     assert.ok(!f.rooms.isLive(f.note.view));
+    if (refusal === "read-only") assert.equal(f.calls("room_join").length, 0);
     assert.equal(f.calls("presence_join").length, 0);
     f.note.cm.dispatch({ changes: { from: 0, insert: "+" } });
     assert.equal(f.note.text(), "+" + body);
@@ -1851,96 +1851,124 @@ test("a late accepted join reports after its abandoned handle closes", async t =
   } finally { reply.release(); rooms.stop(); }
 });
 
-test("fourth review known state: post-delete admission depends on the old pane surviving its deleted file", async t => {
+test("fourth review known state: post-delete admission depends on the old pane surviving its deleted file", async (t) => {
   const f = await fixture(t);
-  const {controller, reports} = await attach(t, f);
+  const { controller, reports } = await attach(t, f);
   try {
     await until(() => controller.isLiveNote(f.note.view), "first UUID bound");
     f.replica.deleteElsewhere(f.record.id);
     controller.reportDelete(f.file);
     assert.equal(controller.isLiveNote(f.note.view), false);
-    const replacement = f.replica.seed({path:"note.md",body:BODY});
-    assert.notEqual(replacement.id,f.record.id);
-    const peer = await f.join(await f.peerClient(),replacement.id);
+    const replacement = f.replica.seed({ path: "note.md", body: BODY });
+    assert.notEqual(replacement.id, f.record.id);
+    const peer = await f.join(await f.peerClient(), replacement.id);
     const count = reports.length;
     await until(() => reports.length > count, "fresh post-delete report");
     await delay(100);
     const obsoleteBound = controller.isLiveNote(f.note.view);
-    f.note.cm.dispatch({changes:{from:YAML.length,insert:"old pane "}});
+    f.note.cm.dispatch({ changes: { from: YAML.length, insert: "old pane " } });
     await delay(150);
     await peer.flush();
-    const readback = await f.client.get(replacement.id,{include:{body:true}});
-    const observed = {obsoleteBound, peer:peer.text!.toString(), replacement:readback.body};
-    assert.deepEqual(observed,{obsoleteBound:true,peer:"old pane " + BODY,replacement:"old pane " + BODY});
-  } finally { controller.stop(); }
+    const readback = await f.client.get(replacement.id, { include: { body: true } });
+    const observed = { obsoleteBound, peer: peer.text!.toString(), replacement: readback.body };
+    assert.deepEqual(observed, { obsoleteBound: true, peer: "old pane " + BODY, replacement: "old pane " + BODY });
+  } finally {
+    controller.stop();
+  }
 });
 
-test("fourth review post-delete control: a replacement TFile at the same path may enter normally", async t => {
+test("fourth review post-delete control: a replacement TFile at the same path may enter normally", async (t) => {
   const f = await fixture(t);
-  const {controller} = await attach(t,f);
+  const { controller } = await attach(t, f);
   try {
-    await until(() => controller.isLiveNote(f.note.view),"old UUID bound");
+    await until(() => controller.isLiveNote(f.note.view), "old UUID bound");
     f.replica.deleteElsewhere(f.record.id);
     controller.reportDelete(f.file);
-    f.leaves.length=0;
-    const replacement=f.replica.seed({path:"note.md",body:BODY});
-    const fresh=editor(t,{path:PATH},YAML+BODY);
-    f.leaves.push({view:fresh.view,activeTime:2});
+    f.leaves.length = 0;
+    const replacement = f.replica.seed({ path: "note.md", body: BODY });
+    const fresh = editor(t, { path: PATH }, YAML + BODY);
+    f.leaves.push({ view: fresh.view, activeTime: 2 });
     controller.roomViewsChanged();
-    await until(() => controller.isLiveNote(fresh.view),"new TFile admitted");
-    const peer=await f.join(await f.peerClient(),replacement.id);
-    fresh.cm.dispatch({changes:{from:YAML.length,insert:"new pane "}});
-    await until(() => peer.text!.toString()==="new pane "+BODY,"replacement received its own edit");
+    await until(() => controller.isLiveNote(fresh.view), "new TFile admitted");
+    const peer = await f.join(await f.peerClient(), replacement.id);
+    fresh.cm.dispatch({ changes: { from: YAML.length, insert: "new pane " } });
+    await until(() => peer.text!.toString() === "new pane " + BODY, "replacement received its own edit");
     await peer.flush();
-    assert.equal((await f.client.get(replacement.id,{include:{body:true}})).body,"new pane "+BODY);
-  } finally {controller.stop();}
+    assert.equal((await f.client.get(replacement.id, { include: { body: true } })).body, "new pane " + BODY);
+  } finally {
+    controller.stop();
+  }
 });
 
-for (const missing of markers) test("fourth review pending save across downgrade missing "+missing, async t => {
-  const f = await fixture(t);
-  const {controller,reports}=await attach(t,f);
-  try {
-    await until(() => controller.isLiveNote(f.note.view),"bound before downgrade");
-    controller.afterSave();
-    const hello=f.client.hello;
-    t.mock.getter(f.client,"hello",()=>({...hello,features:hello.features.filter(x=>x!==missing)}));
-    const issued=reports.length;
-    f.replica.dropConnections();
-    await until(()=>reports.length>issued && f.client.link==="open","first report of downgraded connection");
-    const initial=reports.length;
-    await delay(420);
-    assert.equal(reports.length-initial,0,"legacy open report supersedes the pending modify report");
-  } finally {controller.stop();}
-});
+for (const missing of markers)
+  test("fourth review pending save across downgrade missing " + missing, async (t) => {
+    const f = await fixture(t);
+    const { controller, reports } = await attach(t, f);
+    try {
+      await until(() => controller.isLiveNote(f.note.view), "bound before downgrade");
+      controller.afterSave();
+      const hello = f.client.hello;
+      t.mock.getter(f.client, "hello", () => ({ ...hello, features: hello.features.filter((x) => x !== missing) }));
+      const issued = reports.length;
+      f.replica.dropConnections();
+      await until(() => reports.length > issued && f.client.link === "open", "first report of downgraded connection");
+      const initial = reports.length;
+      await delay(420);
+      assert.equal(reports.length - initial, 0, "legacy open report supersedes the pending modify report");
+    } finally {
+      controller.stop();
+    }
+  });
 
-for (const options of [{role:"viewer" as const},{capabilities:["records.read"]}]) {
-  test("fourth review idle read-only link "+(options.role??"no edit grant"),async t=>{
-    const f=await fixture(t,options);
-    const {controller,reports}=await attach(t,f);
+for (const options of [{ role: "viewer" as const }, { capabilities: ["records.read"] }]) {
+  test("fourth review idle read-only link " + (options.role ?? "no edit grant"), async (t) => {
+    const f = await fixture(t, options);
+    const { controller, reports } = await attach(t, f);
     try {
       assert.ok(reports.length, "open paths reported on the read-only connection");
       await delay(1050);
-      const counts={joins:f.calls("room_join").length,leaves:f.calls("room_leave").length,
-        reports:reports.length,presence:f.calls("presence_join").length};
-      assert.deepEqual(counts, {joins:0, leaves:0, reports:1, presence:0});
+      const counts = {
+        joins: f.calls("room_join").length,
+        leaves: f.calls("room_leave").length,
+        reports: reports.length,
+        presence: f.calls("presence_join").length,
+      };
+      assert.deepEqual(counts, { joins: 0, leaves: 0, reports: 1, presence: 0 });
       assert.equal(f.calls("get").length, 0);
-    } finally {controller.stop();}
+    } finally {
+      controller.stop();
+    }
   });
 }
 
-for(const reportBeforeLeave of [false,true]) test("fourth review save precedes matching checkpoint, extra report "+reportBeforeLeave,()=>{
-  let record="A";
-  const captures:string[]=[];
-  const rule=new RoomFileRule("note.md",record,record,()=>record,body=>{captures.push(body);record=body;},()=>assert.fail("unexpected hold"));
-  rule.file="AB"; // Save appended B before its checkpoint reaches the record.
-  record="AB";rule.confirmed(record,false);
-  if(reportBeforeLeave)rule.reported([{path:"note.md",dirty:false,buffer:hashText("AB")}]);
-  rule.file="A"; // User explicitly removed B after the agreement.
-  rule.left();
-  rule.reported([]);
-  rule.advance(15_000);
-  assert.deepEqual({decision:rule.result,record,file:rule.file,captures},{decision:"capture",record:"A",file:"A",captures:["A"]});
-});
+for (const reportBeforeLeave of [false, true])
+  test("fourth review save precedes matching checkpoint, extra report " + reportBeforeLeave, () => {
+    let record = "A";
+    const captures: string[] = [];
+    const rule = new RoomFileRule(
+      "note.md",
+      record,
+      record,
+      () => record,
+      (body) => {
+        captures.push(body);
+        record = body;
+      },
+      () => assert.fail("unexpected hold"),
+    );
+    rule.file = "AB"; // Save appended B before its checkpoint reaches the record.
+    record = "AB";
+    rule.confirmed(record, false);
+    if (reportBeforeLeave) rule.reported([{ path: "note.md", dirty: false, buffer: hashText("AB") }]);
+    rule.file = "A"; // User explicitly removed B after the agreement.
+    rule.left();
+    rule.reported([]);
+    rule.advance(15_000);
+    assert.deepEqual(
+      { decision: rule.result, record, file: rule.file, captures },
+      { decision: "capture", record: "A", file: "A", captures: ["A"] },
+    );
+  });
 
 test("round 4b a read-only volume incident in hello skips admission", async t => {
   const f = await fixture(t);

@@ -87,10 +87,12 @@ export class NoteRooms {
     return [...this.notes.values()].some(n => n.view === view && n.bound?.active());
   }
 
-  reported(entries: readonly FenceEntry[]): void {
+  reported(entries: readonly FenceEntry[], admit = true): void {
     this.held = new Set(entries.map(e => e.path));
     this.viewsChanged();
-    if (!entries.length || !supportsFileRooms(this.client)) return;
+    if (!admit || !entries.length || !supportsFileRooms(this.client)) return;
+    const { grant, status } = this.client.hello;
+    if (grant.role === "viewer" || !grant.capabilities.includes("records.edit") || status.incidents.some(i => i.kind === "read_only")) return;
     const groups = this.fence.viewsByPath();
     for (const entry of entries) {
       const views = groups.get(entry.path);

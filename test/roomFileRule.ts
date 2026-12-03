@@ -21,6 +21,7 @@ export class RoomFileRule {
   private deadline?: number;
   private history: string[] = [];
   private removed = false;
+  private sawSave = false;
   private previous: string;
   result?: Decision;
 
@@ -35,7 +36,7 @@ export class RoomFileRule {
   set file(saved: string) {
     const changed = saved !== this.bytes;
     this.bytes = saved;
-    if (changed && this.revision() !== null && this.member && this.held && this.fileBody() === this.record()) this.agree();
+    if (this.revision() !== null) this.observeBody(this.record(), changed);
     this.compare();
   }
 
@@ -43,10 +44,19 @@ export class RoomFileRule {
     return this.bytes.slice(bodyFrom(Text.of(this.bytes.split("\n"))));
   }
 
-  private agree(): void {
-    this.agreed = this.fileBody();
-    this.history = [];
-    this.removed = false;
+  // observe_room_body: a save may arrive before its matching confirmation.
+  // A bare reread at a reverted revision does not itself renew agreement.
+  private observeBody(confirmed: string, changed: boolean, clean = false): void {
+    if (!this.member || !this.held) return;
+    this.sawSave ||= changed;
+    const body = this.fileBody();
+    if (body !== confirmed) return;
+    this.agreed = body;
+    if (this.sawSave || clean) {
+      this.history = [];
+      this.removed = false;
+      this.sawSave = false;
+    }
   }
 
   confirmed(body: string, removed = !subsequence(this.previous, body)): void {
@@ -54,6 +64,7 @@ export class RoomFileRule {
     this.removed ||= removed;
     this.history.push(hashText(body));
     if (this.history.length > 32) this.history.shift();
+    this.observeBody(body, this.agreed !== this.fileBody());
     this.compare();
   }
 
@@ -67,7 +78,7 @@ export class RoomFileRule {
     const entry = entries.find(e => e.path === this.path);
     this.held = !!entry;
     this.clean = entry && !entry.dirty ? entry.buffer : undefined;
-    if (this.member && this.revision() !== null && this.clean === hashText(this.file) && this.fileBody() === this.record()) this.agree();
+    if (this.clean === hashText(this.file) && this.revision() !== null) this.observeBody(this.record(), false, true);
     this.compare();
   }
 
