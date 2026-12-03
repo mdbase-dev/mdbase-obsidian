@@ -470,6 +470,9 @@ test("markers withdrawn on reconnect detach, retain the fence, and skip new room
     t.mock.getter(f.client, "hello", () => ({ ...hello, features: ["fence", "room-v1"] }));
     f.replica.dropConnections();
     await until(() => reports.length >= 2 && !controller.isLiveNote(f.note.view), "new hello removed room file rule");
+    const restored = reports.length;
+    controller.reportRename();
+    assert.equal(reports.length, restored, "lost markers restore the legacy event schedule");
     f.note.cm.dispatch({ changes: { from: 0, insert: "normal" } });
     f.note.save();
     controller.afterSave();

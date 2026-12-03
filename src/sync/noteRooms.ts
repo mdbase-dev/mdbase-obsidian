@@ -198,6 +198,7 @@ export class NoteRooms {
    * report. Wait for a split's outstanding 'set' replay before handing it
    * the binding, otherwise that replay can insert the peer's text twice. */
   viewsChanged(focused?: EditorView): void {
+    if (!this.notes.size) return;
     const groups = this.fence.viewsByPath();
     for (const n of this.notes.values()) {
       const path = this.fence.toCollection(n.file.path);

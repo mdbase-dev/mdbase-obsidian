@@ -440,7 +440,7 @@ export class SyncController {
         if (!this.rooms) {
           const { NoteRooms } = await import("./noteRooms");
           if (!current()) return;
-          this.clientStops.push(client.ledger.subscribe(() => this.reportFenceSoon()));
+          this.clientStops.push(client.ledger.subscribe(() => { if (this.reportsRooms()) this.reportFenceSoon(); }));
           this.rooms = new NoteRooms(client, fence, () => {
             for (const listener of this.listeners) listener();
           }, () => { if (this.client === client) this.reportFenceSoon(); });
@@ -461,7 +461,7 @@ export class SyncController {
       };
       this.clientStops.push(
         client.onStatus((live) => {
-          if (this.rooms && live.confirmedThrough !== this.snapshotValue.live?.confirmedThrough) this.reportFenceSoon();
+          if (this.reportsRooms() && live.confirmedThrough !== this.snapshotValue.live?.confirmedThrough) this.reportFenceSoon();
           this.set({ live });
         }),
         client.onHolds((holds) => this.set({ holds: holds.map(heldFile) })),
@@ -520,12 +520,17 @@ export class SyncController {
     else if (this.rooms) queueMicrotask(() => this.rooms?.viewsChanged());
   }
 
+  private reportsRooms(): boolean {
+    const client = this.client;
+    return !!this.rooms && client?.link === "open" && supportsFileRooms(client);
+  }
+
   reportRename(): void {
-    if (this.rooms) void this.reportFence();
+    if (this.reportsRooms()) void this.reportFence();
   }
 
   afterSave(): void {
-    if (!this.rooms) { this.reportFenceSoon(); return; }
+    if (!this.reportsRooms()) { this.reportFenceSoon(); return; }
     // modify can fire inside Obsidian's save. Sample after its dirty/saving
     // flags settle, even if continuous typing keeps postponing the debounce.
     if (this.saveReport === undefined) this.saveReport = window.setTimeout(() => {
