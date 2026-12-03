@@ -1147,3 +1147,21 @@ for (const cause of ["link loss", "late report failure"]) test("unload releases 
     await until(() => f.client.link === "closed", "retired client closed promptly", 500);
   } finally { rejection.release(); f.replica.confirmAll(); controller.stop(); }
 });
+
+for (const change of ["confirmed body", "record path"]) test("admission rechecks the " + change + " at bind", async t => {
+  const f = await fixture(t);
+  const gate = latch(), joined = latch();
+  f.wire.mock.mockImplementation(async (...args) => {
+    const result = await f.request(...args);
+    if (args[0] === "room_join") { joined.release(); await gate.wait; }
+    return result;
+  });
+  f.report();
+  await joined.wait;
+  if (change === "confirmed body") f.replica.editElsewhere(f.record.id, { body: "new body" });
+  else f.replica.renameElsewhere(f.record.id, "elsewhere.md");
+  gate.release();
+  await until(() => f.calls("room_leave").length === 1, "record no longer matches this clean file");
+  assert.equal(f.note.text(), YAML + BODY);
+  assert.ok(!f.rooms.isLive(f.note.view));
+});
