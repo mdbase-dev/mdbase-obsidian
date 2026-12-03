@@ -128,16 +128,18 @@ test("live typing converges before checkpoint, remote typing survives undo, YAML
   assert.deepEqual(mounts, [true], "mount and show text in one transaction");
   f.note.cm.dispatch({ changes: { from: f.note.cm.state.doc.length, insert: " mine" }, userEvent: "input.type" });
   await until(() => peer.text?.toString() === "other A note. mine", "plugin typing reached SDK");
+  peer.text!.insert(0, "later ");
+  await until(() => f.note.text() === YAML + "later other A note. mine", "peer typed after local edit");
   assert.equal(f.replica.allRecords[0].body, BODY, "no checkpoint yet");
   assert.ok(undo(f.note.cm));
-  await until(() => peer.text?.toString() === "other " + BODY, "undo kept peer's text");
+  await until(() => peer.text?.toString() === "later other " + BODY, "undo kept peer's text");
   f.note.cm.dispatch({ changes: { from: 11, insert: "x" } });
-  assert.equal(peer.text!.toString(), "other " + BODY);
+  assert.equal(peer.text!.toString(), "later other " + BODY);
   const closing = f.note.text().lastIndexOf("---");
   f.note.cm.dispatch({ changes: { from: closing, to: closing + 1 } });
   await until(() => peer.text?.toString() === f.note.text(), "broken delimiter is body");
   f.note.cm.dispatch({ changes: { from: closing, insert: "-" } });
-  await until(() => peer.text?.toString() === "other " + BODY, "completed delimiter removes YAML");
+  await until(() => peer.text?.toString() === "later other " + BODY, "completed delimiter removes YAML");
 });
 
 test("typing during the actual join leaves and a clean pause retries without duplication", async t => {
@@ -250,6 +252,7 @@ test("split replay, cursor handoff, and fence use one editor", async t => {
   assert.deepEqual(f.fence.apply(change), { outcome: "applied" });
   assert.equal(b.text()[4], "x");
   assert.equal(a.text(), before, "fence used only the bound editor before replay");
+  assert.equal(f.fence.report()[0].buffer, hashText(b.text()), "report hashes the bound pane before replay");
   await until(() => a.text() === b.text(), "fence replay");
   assert.equal(edits, 3, "frontmatter-only apply stayed outside the room");
 });
@@ -365,8 +368,12 @@ test("rename reports immediately, reconnect reclaims the note and keeps its bind
     assert.equal(reports.at(-1)?.[0].path, "moved.md");
     assert.equal(f.calls("room_join").length, 1);
     const previous = reports.length;
+    let countOnOpen: number | undefined;
+    const off = f.client.onLink(state => { if (state === "open") countOnOpen = reports.length; });
     f.replica.dropConnections();
-    await until(() => reports.length > previous && controller.snapshot.link === "open", "reconnect fence");
+    await until(() => countOnOpen !== undefined, "SDK reopened link");
+    off();
+    assert.ok(countOnOpen! > previous, "reconnect reported before a debounce or another editor event");
     assert.ok(controller.isLiveNote(f.note.view));
     assert.equal(reports.at(-1)?.[0].path, "moved.md");
     const peer = await f.join(await f.peerClient());
@@ -394,8 +401,8 @@ test("ineligible views never join", async t => {
   // Canvas cards and embeds aren't workspace Markdown leaves, even with a CM editor.
   const embedded = editor(t, f.file, f.note.text());
   f.report();
-  f.rooms.viewsChanged(embedded.cm);
   await delay(30);
+  f.rooms.viewsChanged(embedded.cm);
   assert.equal(f.calls("room_join").length, 0);
 });
 
@@ -633,4 +640,18 @@ test("a replica deletion before Obsidian closes the leaf never recreates the rec
   await delay(50);
   assert.equal(f.replica.allRecords.length, 0);
   assert.deepEqual(f.fence.report(), []);
+});
+
+test("plugin unload keeps the SDK client alive through the final checkpoint", async t => {
+  const f = await fixture(t, { confirmDelayMs: null });
+  const { controller } = await attach(t, f);
+  await until(() => controller.isLiveNote(f.note.view), "attached");
+  f.note.cm.dispatch({ changes: { from: f.note.cm.state.doc.length, insert: " last" } });
+  controller.stop();
+  assert.equal(controller.isLiveNote(f.note.view), false, "Obsidian unload proceeds immediately");
+  await until(() => f.calls("submit").length === 1, "final checkpoint pending");
+  assert.equal(f.client.link, "open", "connection retained for flush");
+  f.replica.confirmAll();
+  await until(() => f.client.link === "closed", "client closed after flush");
+  assert.equal(f.replica.allRecords[0].body, BODY + " last");
 });
