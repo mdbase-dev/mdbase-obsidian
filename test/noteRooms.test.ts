@@ -1711,3 +1711,25 @@ test("a current report cannot keep or flush a room after a required marker disap
   await until(() => f.calls("room_leave").length === 1,"closed without file rule");
   assert.equal(flush.mock.callCount(),0);
 });
+
+test("rename invalidates the file even when the previous report also named its destination", async t => {
+  const f = await fixture(t);
+  const destination = editor(t, { path: "Folder/destination.md" }, "old file");
+  destination.view.getMode = () => "preview";
+  f.leaves.push({ view: destination.view, activeTime: 0 });
+  const {controller, report, reports} = await attach(t, f);
+  const ack = latch();
+  try {
+    await until(() => controller.isLiveNote(f.note.view), "source bound");
+    assert.ok(reports.at(-1)?.some(entry => entry.path === "destination.md"));
+    report.mock.mockImplementation(async () => ack.wait);
+    f.leaves.pop();
+    f.file.path = "Folder/destination.md";
+    f.replica.renameElsewhere(f.record.id, "destination.md");
+    controller.reportRename(f.file);
+    assert.equal(controller.isLiveNote(f.note.view), false, "file identity lost its old claim at rename");
+    ack.release();
+    await until(() => controller.isLiveNote(f.note.view), "fresh admission at destination");
+    assert.equal(f.calls("room_join").length, 2);
+  } finally { ack.release(); controller.stop(); }
+});
