@@ -122,7 +122,8 @@ function fileRule(t: TestContext, f: Awaited<ReturnType<typeof fixture>>) {
     () => f.replica.allRecords[0].body, body => f.replica.editElsewhere(f.record.id, { body }),
     () => f.replica.hold(f.record.id));
   t.after(f.session.onPush("room_entry", payload => {
-    if (payload instanceof Map) rule.confirmed(payload.get(3) ?? f.replica.allRecords[0].body);
+    const body = payload instanceof Map ? (payload as Map<unknown, unknown>).get(3) : undefined;
+    rule.confirmed(typeof body === "string" ? body : f.replica.allRecords[0].body);
   }));
   const request = f.session.request.bind(f.session);
   t.mock.method(f.session, "request", async (...args: Parameters<typeof request>) => {
@@ -1544,4 +1545,17 @@ test("file rule compares once after a release or a clean report matching the sav
     assert.equal(captures,Number(expected === "capture")); assert.equal(holds,Number(expected === "hold"));
     assert.equal(rule.file, YAML + (expected === "write" ? record : file));
   }
+});
+
+test("an unavailable outgoing snapshot closes without flushing", async t => {
+  const f = await fixture(t);
+  const peer = await f.join(await f.peerClient());
+  const flush = t.mock.method(Object.getPrototypeOf(peer) as RoomHandle,"flush");
+  f.report(); await f.live();
+  f.note.view.getViewData = () => { throw new Error("outgoing document unavailable"); };
+  f.note.cm.dispatch({changes: {from:YAML.length,insert:"typed "}});
+  f.leaves.length = 0; f.rooms.viewsChanged();
+  await until(() => f.calls("room_leave").length === 1,"closed");
+  assert.equal(flush.mock.callCount(),0);
+  assert.equal(f.fence.report().length,0);
 });
