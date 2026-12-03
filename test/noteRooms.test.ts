@@ -286,6 +286,10 @@ test("split replay and the fence keep using the pane admitted to the room", asyn
   assert.equal(edits, 3, "frontmatter-only apply stayed outside the room");
 });
 
+function peerCaret(view: EditorView, label: string) {
+  return Array.from(view.contentDOM.querySelectorAll("[aria-hidden=true]")).find(el => el.textContent === label);
+}
+
 test("presence publishes and clears selection, draws and removes a peer's cursor", async t => {
   const f = await fixture(t);
   f.note.cm.focus();
@@ -300,7 +304,7 @@ test("presence publishes and clears selection, draws and removes a peer's cursor
   await until(() => !!selection(), "published body selection");
   const selected = selection()!;
   await other.presence.join(f.record.id, { selection: selected, name: "forged", color: "pink" });
-  const caret = () => f.note.cm.dom.querySelector<HTMLElement>(".cm-roomCaret");
+  const caret = () => peerCaret(f.note.cm, "");
   await until(() => !!caret(), "visible remote caret");
   assert.equal(caret()!.textContent, "", "no name is vouched for by MemoryReplica");
   f.note.cm.dispatch({ selection: { anchor: 1 } });
@@ -313,7 +317,7 @@ test("presence publishes and clears selection, draws and removes a peer's cursor
   follower.cm.dispatch({selection:{anchor:YAML.length + 1}});
   await until(() => selection() === null,"leaving the bound pane clears its selection");
   assert.ok(caret());
-  assert.equal(follower.cm.dom.querySelector(".cm-roomCaret"),null);
+  assert.equal(peerCaret(follower.cm, ""), undefined);
   await other.presence.leave(f.record.id);
   await until(() => !caret(), "departed peer removed");
 
@@ -329,14 +333,20 @@ test("presence publishes and clears selection, draws and removes a peer's cursor
   ];
   const cursors = roomCursors(participants);
   plain.dispatch({ effects: showRoomPeers.of(cursors) });
-  const drawn = Array.from(plain.dom.querySelectorAll<HTMLElement>(".cm-roomCaret"));
-  assert.deepEqual(drawn.map(caret => caret.textContent).sort(), ["", "Editor"]);
+  const named = peerCaret(plain, "Editor");
+  const unnamed = peerCaret(plain, "");
+  assert.ok(named && unnamed);
+  assert.equal(plain.posAtDOM(named), 2);
+  assert.equal(plain.posAtDOM(unnamed), 2);
+  peer.text!.insert(0, "add ");
+  assert.equal(plain.posAtDOM(peerCaret(plain, "Editor")!), 6);
   const colors = cursors.map(cursor => cursor.color);
   assert.deepEqual(roomCursors(participants.map(p => ({ ...p, state: { ...p.state, color: "forged" } }))).map(c => c.color), colors);
   assert.ok(colors.every(color => color && color !== state.color));
   assert.notEqual(colors[0], colors[1]);
   plain.dispatch({ effects: showRoomPeers.of([]) });
-  assert.equal(plain.dom.querySelector(".cm-roomCaret"), null);
+  assert.equal(peerCaret(plain, "Editor"), undefined);
+  assert.equal(peerCaret(plain, ""), undefined);
 });
 
 for (const reason of ["reading", "external rename", "external delete", "stop", "claim lost"]) {
@@ -2851,10 +2861,10 @@ for (const reused of [false, true])
     const dispatch = t.mock.method(f.note.cm, "dispatch");
     await other.presence.join(f.record.id, {selection:{anchor:position,head:position}});
     await delay(100);
-    const drawn = !!f.note.cm.dom.querySelector(".cm-roomCaret");
+    const drawn = !!peerCaret(f.note.cm, "");
     const effects = dispatch.mock.calls.length;
     f.rooms.viewsChanged(); await delay(20);
-    assert.deepEqual({drawn, dispatched:effects>0, remains:!!f.note.cm.dom.querySelector(".cm-roomCaret")},
+    assert.deepEqual({drawn, dispatched:effects>0, remains:!!peerCaret(f.note.cm, "")},
       {drawn:!reused, dispatched:!reused, remains:!reused});
   });
 
@@ -2912,6 +2922,259 @@ test("round 5 controller acknowledges dirty and then clean while a split still h
       {live:false,dirty:true,split:YAML+"unsaved "+BODY});
   } finally { deliver.release(); controller.stop(); }
 });
+
+
+// Use a separate record to observe the plugin handle without introducing another
+// writer into the note. Only the transition inside the callback is controlled.
+async function observeRoomChanges(t: TestContext, f: Awaited<ReturnType<typeof fixture>>) {
+  const other = f.replica.seed({path:"prototype.md", body:"other"});
+  const sample = await f.join(await f.peerClient(), other.id);
+  const proto = Object.getPrototypeOf(sample) as RoomHandle;
+  const listen = proto.listen;
+  let handle!: RoomHandle;
+  let notify!: () => void;
+  let during: (() => void) | undefined;
+  t.mock.method(proto, "listen", function(this: RoomHandle, ev: Parameters<typeof listen>[0]) {
+    handle = this;
+    notify = ev.changed;
+    listen.call(this, {...ev, changed() { ev.changed(); during?.(); }});
+  });
+  return {get handle() {return handle;}, changed() {notify();}, onChange(fn: () => void) {during=fn;}};
+}
+
+for (const event of ["layout", "editor-change"]) {
+  test("round 6 a clean snapshot survives focus then " + event, async t => {
+    const f = await fixture(t);
+    const hook = await observeRoomChanges(t, f);
+    const { controller } = await attach(t, f);
+    t.after(() => controller.stop());
+    await until(() => controller.isLiveNote(f.note.view), "initial membership");
+    const original = hook.handle.text;
+    const close = t.mock.method(hook.handle, "close");
+    hook.onChange(() => {
+      if (hook.handle.text === original) return;
+      f.note.cm.contentDOM.dispatchEvent(new win.FocusEvent("focus"));
+      // Both workspace events call the same handler, even without a document edit.
+      controller.reportFenceSoon();
+      controller.roomViewsChanged();
+    });
+    f.replica.editElsewhere(f.record.id, { body: "replacement" }, { snapshot: true });
+    await until(() => f.note.text() === YAML + "replacement", "latest room text shown");
+    assert.equal(close.mock.callCount(), 0);
+    assert.ok(controller.isLiveNote(f.note.view));
+  });
+}
+
+test("round 6 a suspended binding resumes the same text after an unchanged layout", async t => {
+  const f = await fixture(t);
+  const hook = await observeRoomChanges(t, f);
+  f.report(); await f.live();
+  let status: RoomHandle["status"] = "moving";
+  t.mock.getter(hook.handle, "status", () => status);
+  const close = t.mock.method(hook.handle, "close");
+  hook.changed();
+  f.note.cm.contentDOM.dispatchEvent(new win.FocusEvent("focus"));
+  status = "live";
+  hook.changed();
+  f.rooms.viewsChanged();
+  await Promise.resolve();
+  f.note.cm.dispatch({changes: {from: YAML.length, insert: "again "}});
+  assert.equal(close.mock.callCount(), 0);
+  assert.equal(hook.handle.text!.toString(), "again " + BODY);
+});
+
+test("round 6 cursor arrives between a real snapshot and replacement binding", async t => {
+  const f = await fixture(t);
+  const hook = await observeRoomChanges(t,f);
+  const sub = t.mock.method(f.client.presence,"subscribe");
+  f.report(); await f.live();
+  const push = sub.mock.calls[0].arguments[1];
+  const old = hook.handle.text!;
+  const Y = await import("yjs");
+  const pos = Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(old,2));
+  const peer = {session:new Uint8Array([7]),account:"u",app:"Reader",lastSeen:0,state:{selection:{anchor:pos,head:pos}}};
+  let observed: {claimed:boolean;dispatched:number;caret:boolean} | undefined;
+  hook.onChange(() => {
+    if (observed || !hook.handle.text || hook.handle.text === old) return;
+    const dispatch=t.mock.method(f.note.cm,"dispatch");
+    const claimed = f.rooms.isLive(f.note.view);
+    push([peer]);
+    observed={claimed,dispatched:dispatch.mock.callCount(),caret:!!peerCaret(f.note.cm, "Reader")};
+    dispatch.mock.restore();
+  });
+  f.replica.editElsewhere(f.record.id,{body:"replacement"},{snapshot:true});
+  await until(() => !!observed && f.note.text() === YAML+"replacement","new document mounted");
+  assert.deepEqual(observed,{claimed:false,dispatched:0,caret:false});
+});
+
+test("round 6 mounting the same clean pane repeatedly emits a layout event", async t => {
+  const f = await fixture(t);
+  const pause = latch();
+  const {controller} = await attach(t,f,undefined,() => pause.wait);
+  t.after(() => controller.stop());
+  let layouts=0;
+  f.note.cm.dispatch({effects:StateEffect.appendConfig.of(EditorState.transactionExtender.of(tr => {
+    if (tr.annotation(Transaction.remote) && tr.reconfigured) {
+      layouts++; controller.reportFenceSoon(); controller.roomViewsChanged();
+    }
+    return null;
+  }))});
+  pause.release();
+  await until(() => layouts>0,"first installation triggered layout");
+  await delay(1100);
+  assert.deepEqual({live:controller.isLiveNote(f.note.view), joins:f.calls("room_join").length,
+    layouts,leaves:f.calls("room_leave").length,pane:f.note.text()},
+    {live:true,joins:1,layouts:1,leaves:0,pane:YAML+BODY});
+});
+
+for(const move of ["rename before child paths","rename after child paths","move outside collection","delete folder"])
+  test("round 6 nested folder and prefix sibling on "+move, async t=>{
+    const f=await fixture(t);
+    f.file.path="Folder/a/nested/note.md";
+    f.replica.renameElsewhere(f.record.id,"a/nested/note.md");
+    const sibling=f.replica.seed({path:"ab/nested/note.md",body:"sibling"});
+    const s=editor(t,{path:"Folder/ab/nested/note.md"},YAML+"sibling");
+    f.leaves.push({view:s.view,activeTime:1});
+    const p=await f.peerClient(), peer=await f.join(p), other=await f.join(p,sibling.id);
+    const {controller}=await attach(t,f);
+    t.after(()=>controller.stop());
+    await until(()=>controller.isLiveNote(f.note.view)&&controller.isLiveNote(s.view),"both live");
+    const target=move==="move outside collection"?"Elsewhere/a":"Folder/abc";
+    if(move==="rename after child paths"||move==="move outside collection") f.file.path=target+"/nested/note.md";
+    if(move==="delete folder") controller.reportDelete({path:"Folder/a"});
+    else controller.reportRename({path:target},"Folder/a");
+    assert.equal(controller.isLiveNote(f.note.view),false);
+    assert.equal(controller.isLiveNote(s.view),true);
+    f.note.cm.dispatch({changes:{from:YAML.length,insert:"local "}});
+    s.cm.dispatch({changes:{from:YAML.length,insert:"same "}});
+    await until(()=>other.text?.toString()==="same sibling","sibling still broadcasts");
+    assert.equal(peer.text!.toString(),BODY);
+  });
+
+for (const when of ["volume recovers","volume becomes read-only","volume becomes read-only during the first read"])
+  test("round 6 a layout uses current storage status when "+when,async t=>{
+    // Give the in-memory replica a volume incident switch. All status messages,
+    // including the handshake and later pushes, use the SDK's real wire codec.
+    const proto=MemoryReplica.prototype as unknown as {status(): MdbaseClient["status"]};
+    const status=proto.status;
+    let readOnly=when==="volume recovers";
+    t.mock.method(proto,"status",function(this:MemoryReplica){
+      return {...status.call(this),incidents:readOnly?[{kind:"read_only" as const}]:[]};
+    });
+    const f=await fixture(t);
+    const initial=readOnly;
+    if(when==="volume becomes read-only") f.note.view.getMode=()=>"preview";
+    const gate=latch(), began=latch();
+    if(when.endsWith("first read")) {
+      const get=f.client.get.bind(f.client);
+      t.mock.method(f.client,"get",async(...args:Parameters<typeof get>)=>{
+        const result=await get(...args);began.release();await gate.wait;return result;
+      });
+    }
+    const {controller,reports}=await attach(t,f);
+    t.after(()=>controller.stop());
+    if(when.endsWith("first read")) await began.wait;
+    else await delay(50);
+    assert.equal(f.calls("room_join").length,0);
+    readOnly=!readOnly;
+    // The replica double has no volume write policy. Record the attempted
+    // join and decline it when the volume is read-only.
+    f.wire.mock.mockImplementation(async(...args)=>{
+      if(args[0]==="room_join" && readOnly) throw Error("read-only test volume");
+      return f.request(...args);
+    });
+    (f.replica as unknown as {pushStatus():void}).pushStatus();
+    try{
+      await until(()=>controller.snapshot.live?.incidents.some(i=>i.kind==="read_only")===readOnly,"current incident delivered");
+      assert.equal(f.client.hello.status.incidents.some(i=>i.kind==="read_only"),initial);
+      if(!when.endsWith("first read")){
+        f.note.view.getMode=()=>"source";
+        const count=reports.length;
+        controller.reportFenceSoon();controller.roomViewsChanged();
+        await until(()=>reports.length>count,"independent layout claim");
+      }
+      gate.release();
+      await delay(150);
+      assert.deepEqual({incident:f.client.status.incidents.some(i=>i.kind==="read_only"),live:controller.isLiveNote(f.note.view),
+        joins:f.calls("room_join").length},{incident:readOnly,live:!readOnly,joins:Number(!readOnly)});
+    }finally{gate.release();}
+  });
+
+for (const nested of [true,false])
+  test("round 6 replacement after "+(nested?"synchronous":"deferred")+" editor autoformat", async t=>{
+    const f=await fixture(t);
+    const hook=await observeRoomChanges(t,f);
+    const typing=StateEffect.define<null>();
+    let formatted=false;
+    f.note.cm.dispatch({effects:StateEffect.appendConfig.of(EditorView.updateListener.of(u=>{
+      if(!u.transactions.some(tr=>tr.effects.some(e=>e.is(typing))))return;
+      const format=()=>{f.note.cm.dispatch({changes:{from:f.note.cm.state.doc.length,insert:"!"}});formatted=true;};
+      if(nested)format();else queueMicrotask(format);
+    }))});
+    f.report();await f.live();
+    f.note.cm.dispatch({effects:typing.of(null),changes:{from:YAML.length,insert:"local "}});
+    await until(()=>formatted,"formatter finished");
+    assert.equal(hook.handle.text!.toString(),"local "+BODY+"!");
+    await hook.handle.flush();
+    await until(()=>f.replica.allRecords[0].body==="local "+BODY+"!" && hook.handle.saved,"local edit and punctuation confirmed");
+    f.note.save();
+    const close=t.mock.method(hook.handle,"close");
+    f.replica.editElsewhere(f.record.id,{body:"replacement"},{snapshot:true});
+    await until(()=>close.mock.callCount()>0 || f.note.text()===YAML+"replacement","processed snapshot");
+    assert.deepEqual({pane:f.note.text(),closed:close.mock.callCount(),live:f.rooms.isLive(f.note.view),record:f.replica.allRecords[0].body},
+      {pane:YAML+"replacement",closed:0,live:true,record:"replacement"});
+  });
+
+for(const keep of [true,false])
+  test("round 6 incoming presence sees that its pane "+(keep?"still shows":"has stopped showing")+" the note",async t=>{
+    const f=await fixture(t);
+    const other=await f.peerClient();
+    const peer=await f.join(other);
+    const handles=t.mock.method(Object.getPrototypeOf(peer) as RoomHandle,"listen");
+    const watch=f.client.presence.subscribe.bind(f.client.presence);
+    let notifications=0, watching=0;
+    t.mock.method(f.client.presence,"subscribe",(id:string,fn:(peers:Peer[])=>void)=>{
+      watching++;
+      const off=watch(id,(peers:Peer[])=>{fn(peers);notifications++;});
+      return ()=>{watching--;off();};
+    });
+    f.report();await f.live();
+    const close=t.mock.method(handles.mock.calls[0].this as RoomHandle,"close");
+    const leave=t.mock.method(f.client.presence,"leave");
+    const pos=(await import("yjs")).createRelativePositionFromTypeIndex(peer.text!,1);
+    const json=(await import("yjs")).relativePositionToJSON(pos);
+    if(!keep) f.note.view.file={path:"Folder/another.md"};
+    const before=notifications;
+    await other.presence.join(f.record.id,{selection:{anchor:json,head:json}});
+    await until(()=>notifications>before,"peer state delivered to the plugin");
+    const observed={active:f.rooms.isLive(f.note.view),closed:close.mock.callCount(),watching,leave:leave.mock.callCount(),
+      caret:!!peerCaret(f.note.cm, "")};
+    // Ordinary later reconciliation establishes whether the delivery itself closed the handle.
+    f.rooms.viewsChanged();
+    assert.deepEqual({onDelivery:observed,eventualCloses:close.mock.callCount()},
+      {onDelivery:{active:keep,closed:Number(!keep),watching:Number(keep),leave:Number(!keep),caret:keep},eventualCloses:Number(!keep)});
+  });
+
+for(const change of ["same position", "advances", "retreats", ...markers.map(m=>"advances without "+m)])
+  test("round 6 first report was refused and the confirmed position "+change,async t=>{
+    const f=await fixture(t);
+    const missing=change.startsWith("advances without ")?change.slice("advances without ".length):undefined;
+    const {controller,reports}=await attach(t,f,missing,async()=>{throw Error("first report refused");});
+    t.after(()=>controller.stop());
+    const base=f.client.status.confirmedThrough;
+    assert.ok(base>0,"there is a previous position");
+    const delta=change==="same position"?0:change==="retreats"?-1:1;
+    const replica=f.replica as unknown as {status():MdbaseClient["status"];pushStatus():void};
+    const status=replica.status.bind(replica);
+    t.mock.method(replica,"status",()=>({...status(),headKnown:base+1,confirmedThrough:base+delta,
+      incidents:delta<0?[{kind:"log_regressed" as const}]:[]}));
+    replica.pushStatus();
+    await until(()=>controller.snapshot.live?.headKnown===base+1,"new status delivered");
+    await delay(480);
+    const admit=delta>0 && !missing;
+    assert.deepEqual({reports:reports.length,roomRequests:f.calls("room_join").length},
+      {reports:admit?2:1,roomRequests:admit?1:0});
+  });
 
 test("round 4c edits are disconnected before the Yjs guard and room are released", async (t) => {
   const f = await fixture(t);
