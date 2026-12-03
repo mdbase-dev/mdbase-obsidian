@@ -271,7 +271,7 @@ export default class MdbasePlugin extends Plugin {
     this.register(() => this.syncController.stop());
     const reportOpenNotes = () => {
       this.syncController.reportFenceSoon();
-      // Obsidian can emit editor-change inside a CodeMirror update.
+      // Reconcile immediately, even inside editor-change. Leaving defers the editor reconfiguration.
       this.syncController.roomViewsChanged();
     };
     this.registerEvent(this.app.workspace.on("layout-change", reportOpenNotes));
@@ -924,7 +924,7 @@ export default class MdbasePlugin extends Plugin {
       if (file instanceof TFile) this.onVaultModify(file);
     }));
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
-      this.syncController.reportRename(file);
+      this.syncController.reportRename(file, oldPath);
       if (file instanceof TFile) this.onVaultRename(file, oldPath);
       else if (file instanceof TFolder) this.onVaultFolderChange(oldPath, file.path);
     }));

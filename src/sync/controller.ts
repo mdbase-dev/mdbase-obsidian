@@ -538,24 +538,24 @@ export class SyncController {
   }
 
   roomViewsChanged(): void {
-    if (this.rooms) queueMicrotask(() => this.rooms?.viewsChanged());
+    this.rooms?.viewsChanged();
   }
 
   private reportsRooms(): boolean {
     const client = this.client;
-    return !!this.rooms && !!client && supportsFileRooms(client);
+    return !!client && supportsFileRooms(client);
   }
 
   reportDelete(file: { path: string }): void {
     this.reporting = undefined;
     this.rooms?.viewsChanged(file);
-    if (this.client && supportsFileRooms(this.client)) this.reportFenceSoon();
+    if (this.reportsRooms()) this.reportFenceSoon();
   }
 
-  reportRename(file?: { path: string }): void {
+  reportRename(file?: { path: string }, oldPath?: string): void {
     this.reporting = undefined;
-    if (file) this.rooms?.viewsChanged(file);
-    if (this.client && supportsFileRooms(this.client)) void this.reportFence();
+    if (file) this.rooms?.viewsChanged(file, oldPath);
+    if (this.reportsRooms()) void this.reportFence();
   }
 
   afterSave(): void {

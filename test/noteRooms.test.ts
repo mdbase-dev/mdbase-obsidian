@@ -2814,13 +2814,14 @@ for (const event of ["focus notification", "no editor event", "typing before liv
     const other = await f.join(await f.peerClient(), otherRecord.id);
     const prototype = Object.getPrototypeOf(other) as RoomHandle;
     const listen = prototype.listen;
-    let changedDocument = false, original: RoomHandle["text"], outgoing: RoomHandle | undefined;
+    const reset: { replacement?: RoomHandle["text"] } = {};
+    let original: RoomHandle["text"], outgoing: RoomHandle | undefined;
     t.mock.method(prototype, "listen", function(this: RoomHandle, ev: Parameters<typeof listen>[0]) {
       outgoing = this;
       return listen.call(this, {...ev, changed: () => {
         ev.changed();
-        if (original && !changedDocument && this.text !== original) {
-          changedDocument = true;
+        if (original && !reset.replacement && this.text && this.text !== original) {
+          reset.replacement = this.text;
           if (event !== "no editor event") f.note.cm.contentDOM.dispatchEvent(new win.FocusEvent("focus"));
           if (event === "typing before live") f.note.cm.dispatch({ changes: { from: YAML.length, insert: "mine " } });
         }
@@ -2829,12 +2830,12 @@ for (const event of ["focus notification", "no editor event", "typing before liv
     f.report(); await f.live();
     original = outgoing!.text;
     f.replica.editElsewhere(f.record.id, {body:"replacement"}, {snapshot:true});
-    await until(() => changedDocument, "SDK reported the replacement");
+    await until(() => !!reset.replacement, "SDK reported the replacement");
     await delay(90);
     assert.deepEqual({live:f.rooms.isLive(f.note.view), pane:f.note.text(), leaves:f.calls("room_leave").length},
       event === "typing before live" ? {live:false, pane:YAML+"mine "+BODY, leaves:1} :
         {live:true, pane:YAML+"replacement", leaves:0});
-    assert.equal(outgoing!.text?.toString() ?? "replacement", "replacement");
+    assert.equal(reset.replacement?.toString(), "replacement");
     assert.equal((await f.client.get(f.record.id, {include:{body:true}})).body, "replacement");
   });
 

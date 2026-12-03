@@ -71,6 +71,10 @@ interface Note {
   peers: RoomPeer[];
 }
 
+function hasLiveText(room: RoomHandle, text: RoomText | undefined): boolean {
+  return room.status === "live" && room.text === text;
+}
+
 export class NoteRooms {
   private notes = new Map<File, Note>();
   private held = new Set<string>();
@@ -131,7 +135,7 @@ export class NoteRooms {
       // Drain queued resets and ends before mounting anything in the editor.
       room.listen({
         changed: () => {
-          if (!n.bound || room.text !== n.bound.text || room.status !== "live" || !room.writer)
+          if (!room.writer || !hasLiveText(room, n.bound?.text))
             queueMicrotask(() => this.live(n));
         },
         ended: () => this.leave(n),
@@ -148,10 +152,12 @@ export class NoteRooms {
 
   private eligible(n: Note, record: RecordView): boolean {
     const ledger = this.client.ledger.getSnapshot();
+    const views = this.fence.viewsByPath(record.path).get(record.path);
     if (record.state.state !== "confirmed" || record.state.hold || record.state.unresolved ||
         !ledger.restored || ledger.pending.some(write => write.records.includes(record.id)) ||
         this.heldPath(n.file) !== record.path ||
-        !this.showsNote(n) || n.cm.state.doc !== n.before || this.fence.dirty(n.view)) return false;
+        !this.showsNote(n) || n.cm.state.doc !== n.before ||
+        !views?.includes(n.view) || views.some(view => this.fence.dirty(view))) return false;
     const source = Text.of(n.view.getViewData().split("\n"));
     return source.sliceString(bodyFrom(source)) === record.body &&
       n.before.sliceString(bodyFrom(n.before)) === record.body.replace(/\r\n?/g, "\n");
@@ -161,7 +167,7 @@ export class NoteRooms {
     const room = n.handle!;
     if (this.notes.get(n.file) !== n) return;
     if (!room.writer || this.heldPath(n.file) === null) { this.leave(n); return; }
-    if (n.bound && room.status === "live" && n.bound.text === room.text) return;
+    if (n.bound?.active() && hasLiveText(room, n.bound.text)) return;
     if (n.bound) {
       n.bound.detach();
       if (n.off) this.client.presence.update(n.id!, { selection: null });
@@ -202,7 +208,7 @@ export class NoteRooms {
       void presence.join(n.id!, { selection: null }).catch(() => {});
       n.off = presence.subscribe(n.id!, peers => {
         n.peers = roomCursors(peers);
-        if (n.bound) n.cm.dispatch({ effects: showRoomPeers.of(n.peers) });
+        if (n.bound?.active()) n.cm.dispatch({ effects: showRoomPeers.of(n.peers) });
       });
     }
     n.admission = "admitted";
@@ -224,13 +230,13 @@ export class NoteRooms {
     };
     let current: RoomSelection | null = null;
     let stopped = false;
-    const stopShowing = () => {
-      if (!stopped) { stopped = true; queueMicrotask(() => this.leave(n)); }
-      return false;
-    };
     const shows = () => {
-      if (stopped || !this.showsNote(n) || n.handle!.text !== text || n.handle!.status !== "live") return stopShowing();
-      return true;
+      if (stopped) return false;
+      if (!this.showsNote(n)) { this.leave(n); return false; }
+      if (hasLiveText(n.handle!, text)) return true;
+      stopped = true;
+      queueMicrotask(() => this.live(n));
+      return false;
     };
     const binding = roomBinding(text, { ...range, shows, onSelection: selection => {
       current = selection;
@@ -241,11 +247,11 @@ export class NoteRooms {
     const plugin: ViewPlugin<PluginValue> | undefined = Array.isArray(binding) ? binding.find(e => e instanceof ViewPlugin) : undefined;
     if (!plugin) { this.leave(n); return; }
     const guard = (tr: Transaction) => {
-      if (tr.origin !== cm.plugin(plugin) && tr.changed.has(text) && !roomTextFits(cm.state.doc, range.editorFrom(cm.state.doc), text))
-        stopShowing();
+      if (!stopped && tr.origin !== cm.plugin(plugin) && tr.changed.has(text) && !roomTextFits(cm.state.doc, range.editorFrom(cm.state.doc), text))
+        this.leave(n);
     };
     const extension = [binding, EditorView.updateListener.of(update => {
-      if (!cm.plugin(plugin)) stopShowing();
+      if (!stopped && !cm.plugin(plugin)) this.leave(n);
       else if (update.docChanged && shows()) n.before = update.state.doc;
     }), EditorView.domEventHandlers({
       blur: () => publish(null),
@@ -274,12 +280,13 @@ export class NoteRooms {
     this.changed();
   }
 
-  viewsChanged(changedFile?: File): void {
+  viewsChanged(changedFile?: File, oldPath?: string): void {
     if (!this.notes.size) return;
     const groups = this.fence.viewsByPath();
     for (const n of this.notes.values()) {
       const path = this.heldPath(n.file);
-      const affected = changedFile && (n.file === changedFile || n.file.path.startsWith(changedFile.path + "/"));
+      const affected = changedFile && (n.file === changedFile || n.file.path.startsWith(changedFile.path + "/") ||
+        (oldPath !== undefined && n.file.path.startsWith(oldPath + "/")));
       if (affected || path === null || !groups.get(path)?.includes(n.view) || !this.showsNote(n) ||
           (n.bound ? !n.bound.active() : n.cm.state.doc !== n.before))
         this.leave(n);
