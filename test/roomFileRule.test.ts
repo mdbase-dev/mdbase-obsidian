@@ -158,3 +158,20 @@ test("changing line endings on the daemon's 32,768-line checklist exhausts align
   f.rule.file = base.replace(/\n/g, "\r\n"); f.rule.reported([]); f.rule.advance(15_000);
   assert.deepEqual([f.holds, f.captures], [1, []]);
 });
+
+test("properties-only confirmations cannot evict a remembered body", () => {
+  const f = handoff("abc");
+  f.confirm("a"); f.confirm("xyz");
+  for (let i = 0; i < 32; i++) f.confirm("xyz");
+  f.rule.file = "a"; f.rule.reported([]);
+  assert.deepEqual([f.rule.file, f.record, f.captures, f.holds], ["xyz", "xyz", [], 0]);
+});
+
+test("otherwise contained line insertions hold when the shared alignment budget is exhausted", () => {
+  for (const length of [12, 1_200]) {
+    const f = handoff("-\n".repeat(length));
+    f.confirm("-x\n".repeat(length)); f.rule.file = "-xy\n".repeat(length);
+    f.rule.reported([]); f.rule.advance(15_000);
+    assert.equal(f.rule.result, length === 12 ? "capture" : "hold");
+  }
+});
