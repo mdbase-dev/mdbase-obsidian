@@ -151,7 +151,6 @@ export class SyncController {
   private linkAttempt = 0;
   private clientStops: (() => void)[] = [];
   private rooms?: NoteRooms;
-  private reportVersion = 0;
   private saveReport: number | undefined;
   private reportOpenNotes: (() => Promise<void>) | null = null;
   private fenceTimer: number | null = null;
@@ -427,38 +426,42 @@ export class SyncController {
       }
       const fence = new EditorFence(this.host.workspace(), prefix);
       this.client = client;
+      let rooms: NoteRooms | undefined;
+      let reportVersion = 0;
       this.reportOpenNotes = async () => {
-        const version = ++this.reportVersion;
-        const current = () => this.client === client && version === this.reportVersion && client.link === "open";
+        const version = ++reportVersion;
+        const current = () => this.client === client && version === reportVersion && client.link === "open";
+        rooms?.viewsChanged();
         const entries = fence.report();
         try { await client.reportFence(entries); }
         catch (error) {
-          if (current()) this.rooms?.reported([]);
+          if (version === reportVersion) rooms?.reported([]);
           throw error;
         }
         if (!current() || !supportsFileRooms(client)) return;
-        if (!this.rooms) {
+        if (!rooms) {
           const { NoteRooms } = await import("./noteRooms");
           if (!current()) return;
           this.clientStops.push(client.ledger.subscribe(() => { if (this.reportsRooms()) this.reportFenceSoon(); }));
-          this.rooms = new NoteRooms(client, fence, () => {
+          this.rooms = rooms = new NoteRooms(client, fence, () => {
             for (const listener of this.listeners) listener();
           }, () => { if (this.client === client) this.reportFenceSoon(); });
         }
-        this.rooms.reported(entries);
+        rooms.reported(entries);
       };
       client.offerFence(async (request) => {
-        if (this.client !== client || client.link !== "open") throw new Error("The editor fence is unavailable");
+        if (client.link !== "open" || (this.client !== client && !fence.finishing?.has(request.path)))
+          throw new Error("The editor fence is unavailable");
         return fence.apply(request);
       });
       const onLink = (state: MdbaseClient["link"]) => {
+        reportVersion++;
+        if (state !== "open" || !supportsFileRooms(client)) rooms?.reported([]);
         if (this.client !== client) return;
-        this.reportVersion++;
-        this.rooms?.linkChanged(state);
-        if (state === "open" && this.rooms && !supportsFileRooms(client)) this.rooms.reported([]);
         this.set({ link: state === "open" ? "open" : state === "reconnecting" ? "connecting" : "failed" });
         if (state === "open") void this.reportFence();
       };
+      const offLink = client.onLink(onLink);
       this.clientStops.push(
         client.onStatus((live) => {
           if (this.reportsRooms() && live.confirmedThrough !== this.snapshotValue.live?.confirmedThrough) this.reportFenceSoon();
@@ -466,7 +469,11 @@ export class SyncController {
         }),
         client.onHolds((holds) => this.set({ holds: holds.map(heldFile) })),
         client.onConflicts((entries) => void this.showMerged(client, entries)),
-        client.onLink(onLink),
+        () => {
+          const close = () => { offLink(); client.close(); };
+          if (rooms) void rooms.stop().finally(close);
+          else close();
+        },
       );
       onLink(client.link); // onLink only subscribes to later transitions.
       void client.listConflicts().then((entries) => this.showMerged(client, entries), () => undefined);
@@ -491,16 +498,12 @@ export class SyncController {
 
   private closeLink(): void {
     this.linkAttempt++;
-    for (const stop of this.clientStops.splice(0)) stop();
     this.clearFenceTimer();
     window.clearTimeout(this.saveReport);
     this.saveReport = undefined;
-    const client = this.client;
     this.client = null;
-    const rooms = this.rooms;
     this.rooms = undefined;
-    if (rooms) void rooms.stop().finally(() => client?.close());
-    else client?.close();
+    for (const stop of this.clientStops.splice(0)) stop();
     this.clientFor = null;
     this.reportOpenNotes = null;
     if (this.snapshotValue.link !== "off" && this.snapshotValue.link !== "declined") this.set({ link: "off", live: null, merged: [] });

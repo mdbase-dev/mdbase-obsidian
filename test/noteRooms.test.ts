@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { Doc } from "yjs";
 import { JSDOM } from "jsdom";
 import { history, undo } from "@codemirror/commands";
 import { EditorState, StateEffect, Text, Transaction } from "@codemirror/state";
@@ -10,7 +11,7 @@ import { joinRoom, type RoomHandle } from "@mdbase-dev/sdk/room";
 import { MemoryReplica, type MemoryReplicaOptions } from "@mdbase-dev/sdk/testing";
 import type { MdbaseClient, Peer } from "@mdbase-dev/sdk/thin-client";
 import * as sdk from "@mdbase-dev/sdk/thin-client";
-import { bodyFrom, NoteRooms, roomCursors } from "../src/sync/noteRooms";
+import { bodyFrom, NoteRooms, roomCursors, roomTextFits } from "../src/sync/noteRooms";
 import { EditorFence, hashText, type FenceEntry, type MarkdownViewLike } from "../src/sync/editorFence";
 import MdbasePlugin from "../main";
 import { SyncController } from "../src/sync/controller";
@@ -299,7 +300,7 @@ test("presence publishes and clears selection, draws and removes a peer's cursor
 });
 
 for (const reason of ["reading", "external rename", "external delete", "stop", "claim lost"]) {
-  test(reason + " flushes before leaving; ordinary fence reporting resumes", async t => {
+  test(reason + " closes the room and resumes ordinary fence reporting", async t => {
     const f = await fixture(t);
     f.report(); await f.live();
     f.note.cm.dispatch({ changes: { from: f.note.cm.state.doc.length, insert: " last" } });
@@ -946,6 +947,7 @@ test("typing through the second admission read abandons the join", async t => {
 for (const order of ["capture before close", "capture after checkpoint"]) test("SDK conditional close: " + order, async t => {
   const f = await fixture(t);
   const peer = await f.join(f.client);
+  const submit = t.mock.method(f.client, "submit");
   peer.text!.insert(peer.text!.length, " once");
   const body = BODY + " once";
   if (order === "capture before close") f.replica.editElsewhere(f.record.id, { body });
@@ -958,6 +960,9 @@ for (const order of ["capture before close", "capture after checkpoint"]) test("
   }
   await delay(100);
   assert.equal(f.calls("submit").length, 1, "single conditional attempt");
+  const confirmed = Promise.resolve(submit.mock.calls[0].result).then(write => write!.confirmed);
+  if (order === "capture before close") await assert.rejects(confirmed);
+  else await confirmed;
   assert.equal(f.replica.allRecords[0].body, body);
 });
 
@@ -1102,7 +1107,7 @@ test("a surviving peer can checkpoint typing already captured from a disconnecte
     const drop = performance.now();
     const flushed = peer.flush();
     await submitted.wait;
-    await delay(5000); // Model the daemon's reclaim wait before it compares the saved file.
+    await delay(5000); // Reproduce the original five-second daemon comparison. The daemon owns this delay.
     assert.equal(f.replica.allRecords[0].body, BODY);
     f.replica.editElsewhere(f.record.id, { body: BODY + "!" });
     await until(() => peer.text!.toString() === BODY + "!!", "surviving dirty peer integrated file capture");
@@ -1164,4 +1169,36 @@ for (const change of ["confirmed body", "record path"]) test("admission rechecks
   await until(() => f.calls("room_leave").length === 1, "record no longer matches this clean file");
   assert.equal(f.note.text(), YAML + BODY);
   assert.ok(!f.rooms.isLive(f.note.view));
+});
+
+test("terminal link closure drops the binding synchronously", async t => {
+  const f = await fixture(t);
+  const { controller } = await attach(t, f);
+  try {
+    await until(() => controller.isLiveNote(f.note.view), "bound");
+    f.client.close();
+    assert.equal(f.client.link, "closed");
+    assert.equal(controller.isLiveNote(f.note.view), false);
+  } finally { controller.stop(); }
+});
+
+test("room framing matches the parsed boundary and a large ordinary body needs only its prefix", t => {
+  const ydoc = new Doc();
+  t.after(() => ydoc.destroy());
+  const text = ydoc.getText("body");
+  for (const body of ["", "x", "---", "---\r\n", "---\n---", "---\r---\r", "\uFEFFtext", "\uFEFF---\n---\n", "\n---\n"]) {
+    text.delete(0, text.length);
+    // Separate transactions also exercise opening delimiters across visible Yjs runs.
+    for (const ch of [...body].reverse()) text.insert(0, ch);
+    for (const source of [BODY, "\uFEFF", YAML, "\uFEFF" + YAML, YAML.trimEnd(), "---\nunclosed"]) {
+      const doc = Text.of(source.split("\n")), from = bodyFrom(doc);
+      const candidate = doc.slice(0, from).append(Text.of(body.replace(/\r\n?/g, "\n").split("\n")));
+      assert.equal(roomTextFits(doc, from, text), bodyFrom(candidate) === from, JSON.stringify([source, body]));
+    }
+  }
+  text.delete(0, text.length);
+  text.insert(0, "x".repeat(1024 * 1024));
+  const fullRead = t.mock.method(text, "toJSON");
+  assert.ok(roomTextFits(Text.empty, 0, text));
+  assert.equal(fullRead.mock.callCount(), 0, "bounded prefix check did not materialize the room text");
 });

@@ -1,17 +1,18 @@
 /** Live rooms on a daemon-owned vault. A TFile follows an Obsidian rename and
  * is shared by all the leaves showing that file. Only one leaf sends edits. */
 import { Compartment, StateEffect, Text } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
-import { isMdbaseError, type MdbaseClient, type Peer, type PlainValue } from "@mdbase-dev/sdk/thin-client";
+import { EditorView, ViewPlugin, type PluginValue } from "@codemirror/view";
+import { isMdbaseError, type MdbaseClient, type Peer, type PlainValue, type RecordView } from "@mdbase-dev/sdk/thin-client";
 import { joinRoom, type RoomHandle } from "@mdbase-dev/sdk/room";
 import { roomBinding, showRoomPeers, showRoomText, type RoomPeer, type RoomSelection } from "@mdbase-dev/ui/room";
 import { bytesToHex } from "@noble/hashes/utils.js";
-import type { EditorFence, FenceEntry, MarkdownViewLike } from "./editorFence";
+import { ContentString, createRelativePositionFromTypeIndex, getItem, type Text as RoomText, type Transaction } from "yjs";
+import { hashText, type EditorFence, type FenceEntry, type MarkdownViewLike } from "./editorFence";
 
 const mode = new Compartment();
+// Stay well above Obsidian’s measured split replay latency (about 10 ms).
+const HANDOFF_QUIET_MS = 100;
 const FLUSH_MS = 4_000;
-// Give up the old membership before the daemon's five-second file reclaim wait expires.
-const RECONNECT_GRACE_MS = 3_000;
 const palette = ["#2167a5", "#a34629", "#7451a6", "#347249", "#a03972", "#537121", "#087882", "#956015"];
 
 /** Core's Markdown Document::parse / find_frontmatter, in editor offsets.
@@ -32,6 +33,26 @@ export function bodyFrom(doc: Text): number {
   return bom;
 }
 
+/** A newline-terminated header already fixes the boundary for every possible body.
+ * A bare note needs only the opening line unless the room could contain a block.
+ * Y.Text has no substring API. Read up to four code units from its visible runs
+ * (three dashes and a line break) without materializing a large ordinary body. */
+export function roomTextFits(doc: Text, from: number, text: RoomText): boolean {
+  const bom = doc.sliceString(0, 1) === "\uFEFF" ? 1 : 0;
+  if (from > bom) return !text.length || doc.sliceString(from - 1, from) === "\n";
+  const first = createRelativePositionFromTypeIndex(text, 0).item;
+  let prefix = "";
+  if (first) {
+    for (let run: ReturnType<typeof getItem> | null = getItem(text.doc!.store, first); run && prefix.length < 4; run = run.next) {
+      if (run.content instanceof ContentString) prefix += run.content.str.slice(0, 4 - prefix.length);
+    }
+  }
+  if (!bom && prefix.startsWith("\uFEFF")) return false;
+  if (!/^---[\r\n]/.test(prefix)) return true;
+  const candidate = doc.slice(0, from).append(Text.of(text.toJSON().replace(/\r\n?/g, "\n").split("\n")));
+  return bodyFrom(candidate) === from;
+}
+
 export function roomCursors(peers: readonly Peer[]): RoomPeer[] {
   return peers.flatMap(({ session, app, state }) =>
     state && typeof state === "object" && "selection" in state && state.selection
@@ -47,54 +68,44 @@ interface Note {
   before: Text;
   id?: string;
   handle?: RoomHandle;
-  bound?: NonNullable<RoomHandle["text"]>;
-  admitted?: boolean;
+  bound?: { text: RoomText; plugin: ViewPlugin<PluginValue>; unwatch: () => void };
+  admission?: "checking" | "admitted";
+  changedAt?: number;
+  handoff?: number;
   off?: () => void;
   peers: RoomPeer[];
 }
 
 export class NoteRooms {
   private notes = new Map<File, Note>();
-  private grace?: number;
-  private closing = new Set<Promise<void>>();
+  private held = new Set<string>();
+  private closing = new Map<string, FenceEntry & { done: Promise<void>; close: () => void }>();
 
   constructor(private client: MdbaseClient, private fence: EditorFence, private changed: () => void,
     private afterLeave: () => void) {
+    fence.finishing = this.closing;
     fence.boundView = file => {
       const note = this.notes.get(file);
-      return note?.bound ? note.view : undefined;
+      return note?.bound && note.cm.plugin(note.bound.plugin) ? note.view : undefined;
     };
   }
 
   isLive(view: unknown): boolean {
-    return [...this.notes.values()].some(n => n.bound && n.view === view);
-  }
-
-  linkChanged(state: MdbaseClient["link"]): void {
-    const drop = () => {
-      for (const n of this.notes.values()) this.leave(n, "close");
-    };
-    if (state === "reconnecting") {
-      // Only an existing binding has local room changes to carry across.
-      for (const n of this.notes.values()) if (!n.bound) this.leave(n, "close");
-      this.grace ??= window.setTimeout(drop, RECONNECT_GRACE_MS);
-    } else {
-      window.clearTimeout(this.grace);
-      this.grace = undefined;
-      if (state === "closed") drop();
-    }
+    return [...this.notes.values()].some(n => n.view === view && n.bound && n.cm.plugin(n.bound.plugin));
   }
 
   reported(entries: readonly FenceEntry[]): void {
-    const held = new Set(entries.map(e => e.path));
-    this.viewsChanged();
+    this.held = new Set(entries.map(e => e.path));
+    for (const finishing of this.closing.values()) if (!this.held.has(finishing.path)) finishing.close();
     for (const n of this.notes.values()) {
-      if (!held.has(this.fence.toCollection(n.file.path) ?? "")) this.leave(n);
+      if (!this.held.has(this.fence.toCollection(n.file.path) ?? "")) this.leave(n, "close");
     }
+    if (!entries.length) return;
+    this.viewsChanged();
     const groups = this.fence.viewsByPath();
     for (const entry of entries) {
       const views = groups.get(entry.path);
-      if (!views || entry.dirty) continue;
+      if (!views || entry.dirty || this.closing.has(entry.path)) continue;
       const view = this.fence.answeringView(views);
       const cm = view.editor.cm;
       const file = view.file;
@@ -111,13 +122,10 @@ export class NoteRooms {
 
   private async join(n: Note, path: string): Promise<void> {
     try {
-      const source = Text.of(n.view.getViewData().split("\n"));
       const record = await this.client.get({ path }, { include: { body: true } });
       if (this.notes.get(n.file) !== n) return;
       n.id = record.id;
-      if (record.state.state !== "confirmed" || record.state.hold || record.state.unresolved ||
-          source.sliceString(bodyFrom(source)) !== record.body || !this.unchanged(n) || this.fence.dirty(n.view) ||
-          this.fence.toCollection(n.file.path) !== path || this.pending(record.id)) {
+      if (!this.eligible(n, record)) {
         this.leave(n);
         return;
       }
@@ -136,21 +144,45 @@ export class NoteRooms {
     }
   }
 
-  private pending(id: string): boolean {
+  private eligible(n: Note, record: RecordView): boolean {
     const ledger = this.client.ledger.getSnapshot();
-    return !ledger.restored || ledger.pending.some(write => write.records.includes(id));
+    if (record.state.state !== "confirmed" || record.state.hold || record.state.unresolved ||
+        !ledger.restored || ledger.pending.some(write => write.records.includes(record.id)) ||
+        this.fence.toCollection(n.file.path) !== record.path || !this.held.has(record.path) ||
+        !this.unchanged(n) || this.fence.dirty(n.view)) return false;
+    const source = Text.of(n.view.getViewData().split("\n"));
+    return source.sliceString(bodyFrom(source)) === record.body;
   }
 
   private live(n: Note): void {
     const room = n.handle!;
     if (this.notes.get(n.file) !== n) return;
-    if (!room.writer) { this.leave(n); return; }
-    if (n.bound && room.status === "live" && n.bound === room.text) return;
+    if (!room.writer) { this.leave(n, "close"); return; }
+    if (n.bound && room.status === "live" && n.bound.text === room.text) return;
     if (n.bound) this.detach(n);
     if (!this.unchanged(n)) { this.leave(n, "close"); return; }
     if (room.status !== "live" || !room.text) return;
-    if (!n.admitted && (this.fence.dirty(n.view) || this.pending(n.id!))) { this.leave(n); return; }
-    if (!n.off && this.client.hello.features.includes("presence-v1")) {
+    if (n.admission !== "admitted") {
+      if (!n.admission) void this.admit(n);
+      return;
+    }
+    this.bind(n);
+  }
+
+  private async admit(n: Note): Promise<void> {
+    n.admission = "checking";
+    try {
+      const record = await this.client.get(n.id!, { include: { body: true } });
+      if (this.notes.get(n.file) !== n) return;
+      if (!this.eligible(n, record) || n.handle!.status !== "live") {
+        this.leave(n, "close");
+        return;
+      }
+    } catch {
+      this.leave(n, "close");
+      return;
+    }
+    if (this.client.hello.features.includes("presence-v1")) {
       const presence = this.client.presence;
       void presence.join(n.id!, { selection: null }).catch(() => {});
       n.off = presence.subscribe(n.id!, peers => {
@@ -158,35 +190,69 @@ export class NoteRooms {
         if (n.bound) n.cm.dispatch({ effects: showRoomPeers.of(n.peers) });
       });
     }
-    n.admitted = true;
+    n.admission = "admitted";
     this.bind(n);
   }
 
   private bind(n: Note): void {
     const text = n.handle!.text!;
     const cm = n.cm;
-    const range = { editorFrom: bodyFrom };
+    let doc = cm.state.doc;
+    let from = bodyFrom(doc);
+    const range = { editorFrom: (next: Text) => {
+      if (doc !== next) { doc = next; from = bodyFrom(doc); }
+      return from;
+    } };
+    if (!roomTextFits(doc, from, text)) { this.leave(n, "close"); return; }
     const publish = (selection: RoomSelection | null) => {
       if (n.off) this.client.presence.update(n.id!, { selection: selection as PlainValue });
     };
     let current: RoomSelection | null = null;
-    const extension = [roomBinding(text, { ...range, onSelection: selection => {
+    const binding = roomBinding(text, { ...range, onSelection: selection => {
       current = selection;
       if (cm.hasFocus) publish(selection);
-    } }), EditorView.domEventHandlers({
+    } });
+    // UI's room extension installs one public CM ViewPlugin. CM returns null
+    // from view.plugin if its constructor or update failed.
+    const plugin: ViewPlugin<PluginValue> | undefined = Array.isArray(binding) ? binding.find(e => e instanceof ViewPlugin) : undefined;
+    if (!plugin) { this.leave(n, "close"); return; }
+    const guard = (tr: Transaction) => {
+      if (tr.origin !== cm.plugin(plugin) && tr.changed.has(text) && !roomTextFits(cm.state.doc, range.editorFrom(cm.state.doc), text))
+        this.leave(n, "close");
+    };
+    const extension = [binding, EditorView.updateListener.of(update => {
+      if (update.docChanged) {
+        n.changedAt = performance.now();
+        if (n.handoff !== undefined) {
+          this.clearHandoff(n);
+          queueMicrotask(() => this.viewsChanged());
+        }
+      }
+      if (!cm.plugin(plugin)) queueMicrotask(() => this.leave(n, "close"));
+    }), EditorView.domEventHandlers({
       blur: () => publish(null),
       focus: () => publish(current),
     })];
     const shown = showRoomText(cm.state, text, range);
-    n.bound = text;
+    const ydoc = text.doc!;
+    ydoc.on("beforeObserverCalls", guard);
+    n.bound = { text, plugin, unwatch: () => ydoc.off("beforeObserverCalls", guard) };
     cm.dispatch({ ...shown, selection: cm.state.selection.map(cm.state.changes(shown.changes)),
       effects: [mode.get(cm.state) === undefined ? StateEffect.appendConfig.of(mode.of(extension)) : mode.reconfigure(extension),
         showRoomPeers.of(n.peers)] });
+    if (!cm.plugin(plugin)) { this.leave(n, "close"); return; }
     this.changed();
+  }
+
+  private clearHandoff(n: Note): void {
+    window.clearTimeout(n.handoff);
+    n.handoff = undefined;
   }
 
   private detach(n: Note): void {
     if (!n.bound) return;
+    this.clearHandoff(n);
+    n.bound.unwatch();
     n.bound = undefined;
     n.before = n.cm.state.doc;
     if (mode.get(n.cm.state) !== undefined) n.cm.dispatch({ effects: mode.reconfigure([]) });
@@ -206,6 +272,7 @@ export class NoteRooms {
       const candidates = views.filter(v => v.file === n.file && v.getMode() === "source" && v.editor.cm);
       const next = candidates.find(v => v.editor.cm === focused) ?? candidates.find(v => v.editor.cm!.hasFocus)
         ?? (candidates.includes(n.view) ? n.view : candidates[0]);
+      if (n.bound && !n.cm.plugin(n.bound.plugin)) { this.leave(n, "close"); continue; }
       if (!next) { this.leave(n); continue; }
       if (!n.bound) {
         if (!this.unchanged(n) || !next.editor.cm!.state.doc.eq(n.before)) this.leave(n, "close");
@@ -217,9 +284,14 @@ export class NoteRooms {
         continue;
       }
       const cm = next.editor.cm!;
-      if (cm === n.cm) continue;
-      if (!cm.state.doc.eq(n.cm.state.doc)) {
+      if (cm === n.cm) { this.clearHandoff(n); continue; }
+      const remaining = (n.changedAt ?? -Infinity) + HANDOFF_QUIET_MS - performance.now();
+      if (remaining > 0 || !cm.state.doc.eq(n.cm.state.doc)) {
         if (!candidates.some(v => v.editor.cm === n.cm)) this.leave(n);
+        else if (remaining > 0 && n.handoff === undefined) n.handoff = window.setTimeout(() => {
+          n.handoff = undefined;
+          this.viewsChanged();
+        }, Math.ceil(remaining));
         continue;
       }
       this.detach(n);
@@ -236,22 +308,28 @@ export class NoteRooms {
     if (n.off) { n.off(); void this.client.presence.leave(n.id!); }
     const room = n.handle;
     if (!room) return;
-    if (how === "ended") { if (n.admitted) this.afterLeave(); return; }
-    if (how === "close") { room.close(); if (n.admitted) this.afterLeave(); return; }
-    let timer: number;
-    const deadline = new Promise<void>(resolve => { timer = window.setTimeout(resolve, FLUSH_MS); });
-    const done = Promise.race([room.flush(), deadline]).catch(() => {}).finally(() => {
+    if (how === "ended") { if (n.admission === "admitted") this.afterLeave(); return; }
+    const path = this.fence.toCollection(n.file.path);
+    const close = () => { room.close(); if (n.admission === "admitted") this.afterLeave(); };
+    if (how === "close" || path === null || this.client.link !== "open" || !this.held.has(path)) { close(); return; }
+    // Snapshot the outgoing editor even if Obsidian has already reused its leaf.
+    const buffer = hashText(n.view.file === n.file ? n.view.getViewData() : n.cm.state.sliceDoc());
+    let finish!: () => void;
+    const done = new Promise<void>(resolve => { finish = resolve; });
+    const end = () => {
+      if (this.closing.get(path)?.done !== done) return;
       window.clearTimeout(timer);
-      room.close();
-      this.closing.delete(done);
-      if (n.admitted) this.afterLeave();
-    });
-    this.closing.add(done);
+      close();
+      this.closing.delete(path);
+      finish();
+    };
+    const timer = window.setTimeout(end, FLUSH_MS);
+    this.closing.set(path, { path, dirty: false, buffer, done, close: end });
+    void room.flush().then(end, end);
   }
 
   async stop(): Promise<void> {
-    window.clearTimeout(this.grace);
-    this.reported([]);
-    await Promise.all(this.closing);
+    for (const n of this.notes.values()) this.leave(n);
+    await Promise.all(Array.from(this.closing.values(), entry => entry.done));
   }
 }
