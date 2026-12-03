@@ -1,0 +1,133 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { hashText } from "../src/sync/editorFence";
+import { RoomFileRule } from "./roomFileRule";
+
+// Daemon 79b5aa427, native/file_reopen/room_exit.rs. Each submitted Document
+// carries the revision it was compared against. The fixture delivers its receipt separately.
+function handoff(base: string, initial = base, header = "") {
+  let record = initial, revision = 1, holds = 0;
+  const captures: string[] = [];
+  const rule = new RoomFileRule("note.md", header + base, base, () => record, (body, expected) => {
+    assert.equal(expected, revision);
+    captures.push(body);
+  }, () => { holds++; }, () => revision);
+  const confirm = (body: string) => { record = body; revision++; rule.confirmed(body); };
+  const settle = (accepted: boolean) => {
+    if (accepted) { record = captures.at(-1)!; revision++; }
+    rule.settleCapture(accepted);
+  };
+  const clean = () => rule.reported([{ path: "note.md", dirty: false, buffer: hashText(rule.file) }]);
+  return { rule, confirm, settle, clean, captures, get record() { return record; }, get holds() { return holds; } };
+}
+
+const base = "A\n\nB", first = "Ax\n\nB!", second = "A\n\nx\n\nB!", both = "Ax\n\nx\n\nB!";
+for (const [record, file] of [[first, second], [second, first]]) {
+  for (const retained of [true, false]) {
+    test("independent paragraphs, record " + JSON.stringify(record) + ", retained claim " + retained, () => {
+      const f = handoff(base);
+      f.confirm("A\n\nB!"); f.confirm(record);
+      f.rule.file = file;
+      f.rule.left();
+      if (retained) f.clean(); else f.rule.reported([]);
+      f.rule.advance(14_999);
+      assert.deepEqual(f.captures, []);
+      f.rule.advance(1);
+      assert.deepEqual(f.captures, [both]);
+      assert.equal(f.rule.file, file);
+      f.settle(true);
+      assert.deepEqual([f.record, f.rule.file, f.holds], [both, both, 0]);
+    });
+  }
+}
+
+const cases = [
+  { name: "peer paragraph deletion with a correction elsewhere", base: "first\n\nremove this paragraph\n\nunchanged\n\nwordd\n",
+    record: "first\n\nunchanged\n\nwordd\n", file: "first\n\nremove this paragraph\n\nunchanged\n\nword\n", merged: "first\n\nunchanged\n\nword\n" },
+  { name: "same chunk, incomparable edits", base: "a", record: "aP", file: "aU" },
+  { name: "same chunk, contained insertion", base: "a", record: "axa", file: "ax", merged: "axa" },
+  { name: "same chunk, peer deletion", base: "one old word", record: "one word", file: "one old word!" },
+  { name: "contained independent insertions collapse", base: "", record: "a", file: "aa", merged: "aa" },
+  { name: "file and record Unicode scalars cannot be assembled from surrogate halves", base: "", record: "😀🍃", file: "😃" },
+];
+for (const c of cases) test(c.name, () => {
+  const f = handoff(c.base);
+  f.confirm(c.record); f.rule.file = c.file; f.rule.reported([]);
+  if (c.merged === c.record) assert.equal(f.rule.file, c.record, "behind file delivered immediately");
+  f.rule.advance(15_000);
+  if (c.merged === undefined) {
+    assert.deepEqual([f.holds, f.record, f.rule.file, f.captures], [1, c.record, c.file, []]);
+  } else {
+    if (c.merged !== c.record) { assert.deepEqual(f.captures, [c.merged]); f.settle(true); }
+    assert.deepEqual([f.holds, f.record, f.rule.file], [0, c.merged, c.merged]);
+  }
+});
+
+test("a delayed intermediate save can remove restored text again", () => {
+  const f = handoff("abc");
+  f.confirm("a"); f.rule.left(); f.rule.file = "ab"; f.clean();
+  f.confirm("abc"); f.rule.reported([]);
+  assert.deepEqual(f.captures, []);
+  f.rule.advance(15_000); assert.deepEqual(f.captures, ["ab"]);
+  f.settle(true); assert.equal(f.rule.file, "ab");
+});
+
+test("a remembered confirmed body takes the record before the deadline", () => {
+  const f = handoff("abc"); f.confirm("a"); f.confirm("abc");
+  f.rule.file = "a"; f.rule.reported([]);
+  assert.deepEqual([f.record, f.rule.file, f.captures, f.holds], ["abc", "abc", [], 0]);
+});
+
+for (const unit of ["a\n", "\n\n"]) {
+  for (const restart of [false, true]) {
+    for (const later of [false, true]) {
+      test("capture ancestor " + JSON.stringify({unit, restart, later}), () => {
+        const f = handoff(unit), file = unit.repeat(2), merged = "b\n" + file;
+        f.confirm("b\n" + unit); f.rule.file = file; f.rule.reported([]); f.rule.advance(15_000);
+        assert.deepEqual(f.captures, [merged]);
+        if (later) f.rule.file = file + "more\n";
+        if (restart) { f.rule.restart(); f.rule.advance(15_000); }
+        assert.deepEqual(f.captures, [merged], "no second submit while the first is pending");
+        f.settle(true);
+        if (restart && later) {
+          assert.deepEqual([f.holds, f.record, f.rule.file], [1, merged, file + "more\n"]);
+        } else {
+          if (later) {
+            assert.deepEqual(f.captures, [merged, merged + "more\n"], "same deadline, second save merged from F");
+            f.settle(true);
+          }
+          assert.deepEqual([f.holds, f.rule.file, f.record], [0, f.record, merged + (later ? "more\n" : "")]);
+        }
+      });
+    }
+  }
+}
+
+test("a refusal retries the current contents against the old agreement", () => {
+  const f = handoff(base);
+  f.confirm(first); f.rule.file = second; f.rule.reported([]); f.rule.advance(15_000);
+  assert.deepEqual(f.captures, [both]);
+  f.confirm("Axx\n\nB!"); f.rule.file = "A\n\nx\n\nB!!";
+  assert.deepEqual(f.captures, [both]);
+  f.settle(false);
+  assert.deepEqual(f.captures, [both, "Axx\n\nx\n\nB!!"]);
+  f.settle(true); assert.equal(f.rule.file, f.record);
+});
+
+test("a properties-only confirmation does not enter body history", () => {
+  const f = handoff("AB"); f.rule.file = "A"; f.confirm("AB"); f.rule.reported([]); f.rule.advance(15_000);
+  assert.deepEqual(f.captures, ["A"]);
+});
+
+test("ownership starts after the record has advanced beyond the last agreement", () => {
+  const f = handoff("A", "AB"); f.rule.file = "ABC"; f.rule.reported([]); f.rule.advance(15_000);
+  assert.deepEqual([f.holds, f.captures, f.record, f.rule.file], [1, [], "AB", "ABC"]);
+});
+
+test("combined header and merged body exceed the synced-record limit", () => {
+  const header = "---\ntitle: large\n---\n", middle = "\nanchor\n", side = "a".repeat(524_279);
+  const f = handoff("l" + middle + "r", undefined, header);
+  f.confirm(side + middle + "r"); f.rule.file = header + "l" + middle + side;
+  f.rule.reported([]); f.rule.advance(15_000);
+  assert.deepEqual([f.holds, f.captures], [1, []]);
+});
