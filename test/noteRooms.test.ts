@@ -3178,6 +3178,30 @@ for(const change of ["same position", "advances", "retreats", ...markers.map(m=>
       {reports:admit?2:1,roomRequests:admit?1:0});
   });
 
+for (const ending of ["view destroyed", "ordinary leave", "replacement then leave"]) {
+  test("round 6 binding destruction closes its room once: " + ending, async t => {
+    const f = await fixture(t);
+    const hook = await observeRoomChanges(t, f);
+    f.report(); await f.live();
+    const close = t.mock.method(hook.handle, "close");
+    const presenceLeave = t.mock.method(f.client.presence, "leave");
+    if (ending === "replacement then leave") {
+      f.replica.editElsewhere(f.record.id, { body: "replacement" }, { snapshot: true });
+      await until(() => f.note.text() === YAML + "replacement", "new text bound");
+      assert.ok(f.rooms.isLive(f.note.view));
+      assert.equal(close.mock.callCount(), 0);
+    }
+    if (ending === "view destroyed") f.note.cm.destroy();
+    else f.rooms.stop();
+    assert.equal(close.mock.callCount(), 1);
+    assert.equal(presenceLeave.mock.callCount(), 1);
+    assert.equal(f.rooms.isLive(f.note.view), false);
+    await until(() => f.calls("room_leave").length === 1, "one leave sent");
+    assert.equal(close.mock.callCount(), 1, "extension cleanup left the handle alone");
+    assert.equal(presenceLeave.mock.callCount(), 1);
+  });
+}
+
 test("round 4c edits are disconnected before the Yjs guard and room are released", async (t) => {
   const f = await fixture(t);
   const peer = await f.join(await f.peerClient());
