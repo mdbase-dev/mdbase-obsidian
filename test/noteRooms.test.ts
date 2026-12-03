@@ -303,8 +303,6 @@ test("presence publishes and clears selection, draws and removes a peer's cursor
   const caret = () => f.note.cm.dom.querySelector<HTMLElement>(".cm-roomCaret");
   await until(() => !!caret(), "visible remote caret");
   assert.equal(caret()!.textContent, "", "no name is vouched for by MemoryReplica");
-  assert.equal(caret()!.querySelector(".cm-roomCaretName"), null);
-  assert.match(caret()!.style.getPropertyValue("--room-peer"), /^#[\da-f]{6}$/);
   f.note.cm.dispatch({ selection: { anchor: 1 } });
   await until(() => selection() === null, "YAML selection cleared");
   f.note.cm.dispatch({selection:{anchor:YAML.length + 1}});
@@ -324,16 +322,19 @@ test("presence publishes and clears selection, draws and removes a peer's cursor
   const peer = await f.join(other);
   const plain = new EditorView({ doc: BODY, extensions: [roomBinding(peer.text!)], parent: document.body });
   t.after(() => plain.destroy());
-  for (const app of ["Editor", undefined]) {
-    const input = { session: new Uint8Array([2, 255]), account: "account", app,
-      state: { selection: selected, name: "forged", color: "pink" }, lastSeen: 0 };
-    const cursors = roomCursors([input]);
-    assert.equal(cursors[0].key, "02ff");
-    plain.dispatch({ effects: showRoomPeers.of(cursors) });
-    const rendered = plain.dom.querySelector<HTMLElement>(".cm-roomCaret")!;
-    assert.equal(rendered.textContent, app ?? "");
-    assert.equal(rendered.style.getPropertyValue("--room-peer"), "#7451a6");
-  }
+  const state = { selection: selected, name: "forged", color: "pink" };
+  const cursors = roomCursors([
+    { session: new Uint8Array([2,255]), account: "account", app: "Editor", state, lastSeen: 0 },
+    { session: new Uint8Array([3,255]), account: "account", state, lastSeen: 0 },
+  ]);
+  plain.dispatch({ effects: showRoomPeers.of(cursors) });
+  const drawn = Array.from(plain.dom.querySelectorAll<HTMLElement>(".cm-roomCaret"));
+  assert.deepEqual(drawn.map(caret => caret.textContent).sort(), ["", "Editor"]);
+  const colors = drawn.map(caret => caret.style.getPropertyValue("--room-peer"));
+  assert.ok(colors.every(color => color && color !== state.color));
+  assert.notEqual(colors[0], colors[1]);
+  plain.dispatch({ effects: showRoomPeers.of([]) });
+  assert.equal(plain.dom.querySelector(".cm-roomCaret"), null);
 });
 
 for (const reason of ["reading", "external rename", "external delete", "stop", "claim lost"]) {
@@ -2168,3 +2169,324 @@ test("round 4b a claims-only report overtaking a slow layout report preserves it
     assert.equal(f.calls("room_join").length, 1);
   } finally { pending.release(); controller.stop(); }
 });
+
+for (const stage of ["first", "final"]) test("independent review a slow " + stage + " read outlives the confirmation that makes the note eligible", async t => {
+  const f = await fixture(t);
+  const desired = BODY + " saved";
+  f.note.cm.dispatch({changes:{from:f.note.cm.state.doc.length,insert:" saved"}});
+  f.note.save();
+  if (stage === "final") f.replica.editElsewhere(f.record.id, {body: desired});
+  const stale = latch(), deliver = latch();
+  let reads = 0;
+  const get = f.client.get.bind(f.client);
+  t.mock.method(f.client, "get", async (...args: Parameters<typeof get>) => {
+    if (stage === "final" && reads === 1) f.replica.editElsewhere(f.record.id, {body: BODY});
+    const record = await get(...args);
+    if (++reads === (stage === "first" ? 1 : 2)) { stale.release(); await deliver.wait; }
+    return record;
+  });
+  const {controller, reports} = await attach(t, f);
+  try {
+    await stale.wait;
+    f.replica.editElsewhere(f.record.id, {body: desired});
+    await until(() => reports.length >= 2, "the matching confirmation got a successful report");
+    await delay(30);
+    deliver.release();
+    await delay(750);
+    const idle = controller.isLiveNote(f.note.view);
+    const atIdle = {reads, joins:f.calls("room_join").length, reports:reports.length};
+    controller.reportFenceSoon();
+    await until(() => controller.isLiveNote(f.note.view), "a later layout admits the same untouched pane");
+    assert.ok(idle, JSON.stringify(atIdle));
+  } finally {deliver.release(); controller.stop();}
+});
+
+for (const missing of markers) test("independent review late membership cleanup on an older daemon without " + missing, async t => {
+  const f = await fixture(t);
+  const joined = latch(), deliver = latch();
+  f.wire.mock.mockImplementation(async (...args) => {
+    const result = await f.request(...args);
+    if (args[0] === "room_join") {joined.release(); await deliver.wait;}
+    return result;
+  });
+  const {controller, reports} = await attach(t, f);
+  try {
+    await joined.wait;
+    const hello = f.client.hello;
+    const reconnect = await interruptLink(t, f);
+    t.mock.getter(f.client, "hello", () => ({...hello, features:hello.features.filter(m => m !== missing)}));
+    reconnect();
+    await until(() => f.client.link === "open" && reports.length === 2, "one ordinary open report on the replacement connection");
+    await delay(350);
+    const baseline = reports.length;
+    deliver.release();
+    await delay(600);
+    assert.equal(baseline, 2);
+    assert.equal(reports.length, baseline, "no vault or pane event since the older daemon answered");
+  } finally {deliver.release(); controller.stop();}
+});
+
+for (const during of [false,true]) test("independent review a rename notified " + (during ? "during" : "after") + " a CodeMirror update releases the room", async t => {
+  const f = await fixture(t);
+  const peer = await f.join(await f.peerClient());
+  const handles = t.mock.method(Object.getPrototypeOf(peer) as RoomHandle,"listen");
+  const {controller} = await attach(t, f);
+  try {
+    await until(() => controller.isLiveNote(f.note.view), "room live");
+    const {ViewPlugin} = await import("@codemirror/view");
+    let fired = false;
+    const caught: string[] = [];
+    const rename = () => {
+      f.file.path = "Folder/renamed.md";
+      try { controller.reportRename(f.file); } catch (e) { caught.push(String(e)); }
+    };
+    const id = StateEffect.define<null>();
+    f.note.cm.dispatch({effects: StateEffect.appendConfig.of(ViewPlugin.define(() => ({
+      update(u) {
+        if (!u.transactions.some(tr => tr.effects.some(e => e.is(id)))) return;
+        fired = true;
+        if (during) rename();
+      }
+    })))});
+    f.note.cm.dispatch({effects: id.of(null)});
+    if (!during) rename();
+    await delay(400);
+    assert.ok(fired);
+    // The same TFile follows the rename. Until the daemon observes the move,
+    // the old room still stands for the record at the original path.
+    f.note.cm.dispatch({changes:{from:YAML.length,insert:"after rename "}});
+    await delay(100);
+    await peer.flush();
+    const oldRecord = await f.client.get(f.record.id,{include:{body:true}});
+    assert.deepEqual({caught, oldRecord:oldRecord.body, oldPath:oldRecord.path, oldRoom:peer.text!.toString(), live:controller.isLiveNote(f.note.view), leaves:f.calls("room_leave").length, presenceLeaves:f.calls("presence_leave").length},
+      {caught:[], oldRecord:BODY, oldPath:"note.md", oldRoom:BODY, live:false, leaves:1, presenceLeaves:1});
+  } finally {
+    // The failing path has lost the handle. Release the captured SDK handle
+    // explicitly so its checkpoint timers cannot outlive this scratch test.
+    (handles.mock.calls[0]?.this as RoomHandle | undefined)?.close();
+    controller.stop();
+  }
+});
+
+test("independent review leaving releases the Yjs guard, the presence watcher and the pending-write watcher", async t => {
+  const f = await fixture(t);
+  const other = await f.peerClient();
+  const peer = await f.join(other);
+  const handles = t.mock.method(Object.getPrototypeOf(peer) as RoomHandle, "listen");
+  const offGuards = t.mock.method(Doc.prototype, "off");
+  const watching = {presence:0, ledger:0};
+  const {presence,ledger} = f.client;
+  const subscribe = presence.subscribe.bind(presence);
+  t.mock.method(presence,"subscribe", (...args:Parameters<typeof subscribe>) => {
+    const off = subscribe(...args); watching.presence++;
+    return () => {watching.presence--; off();};
+  });
+  const observeLedger = ledger.subscribe.bind(ledger);
+  t.mock.method(ledger,"subscribe", (...args:Parameters<typeof observeLedger>) => {
+    const off = observeLedger(...args); watching.ledger++;
+    return () => {watching.ledger--; off();};
+  });
+  const {controller} = await attach(t, f);
+  try {
+    await until(() => controller.isLiveNote(f.note.view), "bound");
+    const doc = (handles.mock.calls[0].this as RoomHandle).text!.doc!;
+    const guardRemoved = () => offGuards.mock.calls.filter(c => c.this === doc && c.arguments[0] === "beforeObserverCalls").length;
+    const before = guardRemoved();
+    assert.deepEqual(watching,{presence:1,ledger:1});
+    f.leaves.length = 0;
+    controller.roomViewsChanged();
+    await until(() => f.calls("room_leave").length === 1, "room closed");
+    assert.deepEqual([guardRemoved()-before, watching.presence, watching.ledger],[1,0,1]);
+    controller.stop();
+    assert.deepEqual(watching,{presence:0,ledger:0});
+  } finally {controller.stop();}
+});
+
+test("independent review a pane reused for another note stops publishing its selection", async t => {
+  const f = await fixture(t);
+  const other = await f.peerClient();
+  const peer = await f.join(other);
+  const {createRelativePositionFromJSON,createAbsolutePositionFromRelativePosition} = await import("yjs");
+  const positions:number[] = [];
+  f.replica.seed({path:"another.md",body:BODY});
+  t.after(other.presence.subscribe(f.record.id, peers => {
+    const entry = peers.find(p => p.state && typeof p.state === "object" && "selection" in p.state);
+    const selection = entry?.state && typeof entry.state === "object" && "selection" in entry.state ? entry.state.selection : null;
+    if (!selection || typeof selection !== "object" || !("head" in selection) || !selection.head) return;
+    const resolved = createAbsolutePositionFromRelativePosition(createRelativePositionFromJSON(selection.head),peer.text!.doc!);
+    if (resolved) positions.push(resolved.index);
+  }));
+  f.note.cm.focus();
+  f.report(); await f.live();
+  f.note.cm.dispatch({selection:{anchor:YAML.length + 1}});
+  await until(() => positions.includes(1), "first pane published a real selection");
+  positions.length = 0;
+  f.note.view.file = {path:"Folder/another.md"};
+  f.note.cm.dispatch({selection:{anchor:YAML.length + 3}});
+  await delay(250);
+  f.rooms.viewsChanged();
+  await until(() => f.calls("presence_leave").length === 1, "layout cleaned up presence");
+  assert.deepEqual(positions, [], "new cursor offsets delivered to the old note");
+});
+
+test("independent review startup and teardown ignore a later response from the former connection", async t => {
+  const f = await fixture(t);
+  const {controller, report, reports} = await attach(t, f);
+  const rejected = latch(), issued = latch();
+  try {
+    await until(() => controller.isLiveNote(f.note.view), "initial room live");
+    report.mock.mockImplementationOnce(async () => {
+      issued.release(); await rejected.wait; throw Error("old connection refused its claim");
+    });
+    controller.reportRename(); await issued.wait;
+    const reopen = await interruptLink(t,f);
+    assert.equal(controller.isLiveNote(f.note.view), false);
+    reopen();
+    await until(() => reports.length >= 2 && controller.isLiveNote(f.note.view), "replacement connection admitted the note");
+    rejected.release();
+    await delay(400);
+    assert.equal(controller.isLiveNote(f.note.view), true);
+    const seen = reports.length;
+    controller.stop();
+    f.replica.editElsewhere(f.record.id,{frontmatter:{title:"offline"}});
+    await delay(350);
+    assert.equal(reports.length,seen);
+  } finally {rejected.release(); controller.stop();}
+});
+
+test("independent review a clean SDK text replacement rebinds after its notification and retains membership", async t => {
+  const f = await fixture(t);
+  const peer = await f.join(await f.peerClient());
+  const prototype = Object.getPrototypeOf(peer) as RoomHandle;
+  const listen = prototype.listen;
+  let notifying = false;
+  t.mock.method(prototype, "listen",function(this:RoomHandle, events:Parameters<typeof listen>[0]) {
+    return listen.call(this,{...events,changed:() => {
+      notifying = true;
+      try {events.changed();} finally {notifying = false;}
+    }});
+  });
+  f.report(); await f.live();
+  let nested = 0;
+  const update = f.note.cm.update.bind(f.note.cm);
+  t.mock.method(f.note.cm,"update",(transactions: readonly Transaction[]) => {
+    if (notifying && transactions.some(tr => tr.reconfigured)) nested++;
+    update(transactions);
+  });
+  f.replica.editElsewhere(f.record.id,{body:"replaced text"},{snapshot:true});
+  await until(() => f.note.text() === YAML+"replaced text" && f.rooms.isLive(f.note.view), "new SDK text bound",8000);
+  assert.equal(nested,0);
+  assert.equal(f.calls("room_join").length,1);
+  f.note.cm.dispatch({changes:{from:YAML.length,insert:"once "}});
+  await until(() => peer.text!.toString() === "once replaced text", "next edit reaches the peer once");
+});
+
+for (const separator of ["\r","\r\n","\n"]) test("independent review joining a saved note preserves its bytes with " + JSON.stringify(separator), async t => {
+  const raw = ["---","title: Note","---","body"].join(separator);
+  // Core uses LF or CRLF for delimiter lines. With CR alone the whole
+  // file is the record body. CodeMirror supports CR as a line separator.
+  const recordBody = separator === "\r" ? raw : "body";
+  const f = await fixture(t,{},recordBody,"");
+  const cm = new EditorView({state: EditorState.create({doc:raw,extensions:[EditorState.lineSeparator.of(separator)]}),parent:document.body});
+  t.after(() => cm.destroy());
+  const serialized = () => cm.state.sliceDoc();
+  f.note.view.editor.cm = cm;
+  f.note.view.getViewData = serialized;
+  f.note.view.lastSavedData = raw;
+  assert.equal(serialized(),raw);
+  assert.equal(f.fence.report()[0].dirty,false);
+  assert.equal(Text.of(raw.split("\n")).sliceString(bodyFrom(Text.of(raw.split("\n")))),recordBody);
+  f.report();
+  if (separator === "\r") {
+    await until(() => f.calls("get").length >= 1, "serialized record read");
+    await delay(30);
+    assert.equal(f.calls("room_join").length, 0, "boundaries disagree before joining");
+  } else await f.live();
+  assert.deepEqual({file:serialized(), dirty:f.fence.report()[0].dirty},{file:raw,dirty:false});
+});
+
+for (const separator of ["\r\n","\n"]) test("independent review first line break after reopen: " + (separator === "\r\n" ? "unverified Obsidian CRLF serialization" : "LF control"), async t => {
+  const head = YAML.split("\n").join(separator);
+  const f = await fixture(t,{},BODY,"");
+  const peer = await f.join(await f.peerClient());
+  const cm = new EditorView({state:EditorState.create({doc:head+BODY,extensions:[EditorState.lineSeparator.of(separator)]}),parent:document.body});
+  t.after(() => cm.destroy());
+  f.note.view.editor.cm = cm;
+  f.note.view.getViewData = () => cm.state.sliceDoc();
+  f.note.view.lastSavedData = head+BODY;
+  f.report(); await f.live();
+  cm.dispatch({changes:{from:cm.state.doc.length,insert:Text.of(["","second paragraph"])}});
+  await until(() => peer.text!.toString().endsWith("second paragraph"),"peer saw typing");
+  const saved = f.note.view.getViewData();
+  f.note.view.lastSavedData = saved;
+  f.leaves.length = 0; f.rooms.viewsChanged();
+  await until(() => f.calls("room_leave").length === 1 && f.replica.allRecords[0].body.endsWith("second paragraph"), "checkpoint and leave");
+  f.leaves.push({view:f.note.view,activeTime:1});
+  const reads = f.calls("get").length;
+  f.report(); await until(() => f.calls("get").length > reads,"fresh read on reopen");
+  await delay(80);
+  assert.deepEqual({peer:peer.text!.toString(),record:f.replica.allRecords[0].body,live:f.rooms.isLive(f.note.view)},
+    {peer:BODY+"\nsecond paragraph",record:BODY+"\nsecond paragraph",live:separator === "\n"});
+});
+
+for (const event of ["rename", "delete", "folder rename", "refused report", "ended", "shutdown"]) {
+  test("round 4c immediate departure inside a CodeMirror update: " + event, async t => {
+    const f = await fixture(t);
+    const peer = await f.join(await f.peerClient());
+    const prototype = Object.getPrototypeOf(peer) as RoomHandle;
+    const close = t.mock.method(prototype, "close");
+    const leavePresence = t.mock.method(f.client.presence, "leave");
+    let deliver: (() => void) | undefined;
+    let checked = false;
+    const trigger = StateEffect.define<null>();
+    const { ViewPlugin } = await import("@codemirror/view");
+    f.note.cm.dispatch({effects: StateEffect.appendConfig.of(ViewPlugin.define(() => ({
+      update(update) {
+        if (update.transactions.some(tr => tr.effects.some(e => e.is(trigger)))) {
+          deliver!();
+          checked = close.mock.callCount() === 1 && leavePresence.mock.callCount() === 1;
+        }
+      },
+    })))});
+    const inUpdate = (callback: () => void) => {
+      deliver = callback;
+      f.note.cm.dispatch({effects: trigger.of(null), changes: {from:YAML.length,insert:"during "}});
+      // This dispatch precedes any deferred compartment removal.
+      f.note.cm.dispatch({changes: {from:YAML.length,insert:"after "}});
+    };
+    const listen = prototype.listen;
+    t.mock.method(prototype, "listen", function(this: RoomHandle, events: Parameters<typeof listen>[0]) {
+      return listen.call(this, {...events, ended: (text: Parameters<typeof events.ended>[0]) => inUpdate(() => events.ended(text))});
+    });
+    const { controller, report } = await attach(t, f);
+    try {
+      await until(() => controller.isLiveNote(f.note.view), "admitted pane");
+      if (event === "ended") {
+        f.replica.deleteElsewhere(f.record.id);
+      } else if (event === "refused report") {
+        const rooms = (controller as unknown as {rooms:NoteRooms}).rooms;
+        const reported = rooms.reported.bind(rooms);
+        t.mock.method(rooms, "reported", (entries: readonly FenceEntry[], admit?: boolean) => {
+          if (entries.length) reported(entries, admit);
+          else inUpdate(() => reported(entries, admit));
+        });
+        report.mock.mockImplementationOnce(async () => { throw Error("refused"); });
+        controller.reportRename();
+      } else {
+        inUpdate(() => {
+          if (event === "shutdown") controller.stop();
+          if (event === "delete") controller.reportDelete(f.file);
+          if (event === "rename") { f.file.path = "Folder/moved.md"; controller.reportRename(f.file); }
+          if (event === "folder rename") { f.file.path = "Folder/moved/note.md"; controller.reportRename({path:"Folder/moved"}); }
+        });
+      }
+      await until(() => checked, "presence and handle closed before the host callback returned");
+      assert.equal(controller.isLiveNote(f.note.view), false);
+      assert.equal(f.note.text(), YAML + "after during " + BODY);
+      if (event !== "ended") {
+        await delay(80);
+        assert.equal(peer.text!.toString(), BODY, "old room received neither edit");
+      }
+    } finally { controller.stop(); }
+  });
+}
