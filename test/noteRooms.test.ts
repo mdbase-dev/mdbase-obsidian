@@ -357,7 +357,7 @@ for (const missing of markers) test("missing " + missing + " leaves the legacy f
   } finally { controller.stop(); }
 });
 
-test("rename reports immediately, reconnect reclaims the note and keeps its binding, failed reports release it", async t => {
+test("rename reports immediately, reconnect reclaims and readmits the note, failed reports release it", async t => {
   const f = await fixture(t);
   const { controller, reports, report } = await attach(t, f);
   try {
@@ -374,11 +374,11 @@ test("rename reports immediately, reconnect reclaims the note and keeps its bind
     await until(() => countOnOpen !== undefined, "SDK reopened link");
     off();
     assert.ok(countOnOpen! > previous, "reconnect reported before a debounce or another editor event");
-    assert.ok(controller.isLiveNote(f.note.view));
+    await until(() => controller.isLiveNote(f.note.view), "fresh admission on the new connection");
     assert.equal(reports.at(-1)?.[0].path, "moved.md");
     const peer = await f.join(await f.peerClient());
     f.note.cm.dispatch({ changes: { from: YAML.length, insert: "back " } });
-    await until(() => peer.text?.toString() === "back " + BODY, "same binding on new connection");
+    await until(() => peer.text?.toString() === "back " + BODY, "fresh binding on new connection");
     f.note.save();
     const count = reports.length;
     controller.afterSave();
@@ -550,61 +550,59 @@ async function interruptLink(t: TestContext, f: Awaited<ReturnType<typeof fixtur
   return release;
 }
 
-for (const duration of ["brief", "long"]) test(duration + " outage preserves typing exactly once", async t => {
+test("link drop detaches synchronously and a fresh admission carries new typing once", async t => {
   const f = await fixture(t);
   const { controller, reports } = await attach(t, f);
   const wire = t.mock.method(sdk.Session.prototype, "request");
   const calls = (method: string) => wire.mock.calls.filter(c => c.arguments[0] === method);
   try {
-    await until(() => controller.isLiveNote(f.note.view), "initial room");
+    await until(() => controller.isLiveNote(f.note.view), "bound");
+    let liveAtDrop: boolean | undefined;
+    f.client.onLink(link => { if (link !== "open") liveAtDrop = controller.isLiveNote(f.note.view); });
     const reconnect = await interruptLink(t, f);
-    assert.equal(controller.isLiveNote(f.note.view), true, "grace keeps the binding");
-    f.note.cm.dispatch({ changes: { from: f.note.cm.state.doc.length, insert: " offline" } });
+    assert.equal(liveAtDrop, false);
+    const before = reports.length;
+    f.note.cm.dispatch({ changes: { from: YAML.length, insert: "offline " } });
     f.note.save();
-    const body = BODY + " offline";
-    const count = reports.length;
-    if (duration === "brief") {
-      reconnect();
-      await until(() => reports.length > count, "new connection reported its fence");
-      const peer = await f.join(await f.peerClient());
-      await until(() => peer.text?.toString() === body, "peer received offline typing once");
-      await delay(3100);
-      assert.ok(controller.isLiveNote(f.note.view), "reconnect cancelled the original grace timer");
-    } else {
-      await until(() => !controller.isLiveNote(f.note.view), "grace released room", 3500);
-      assert.equal(f.note.text(), YAML + body);
-      reconnect();
-      await until(() => reports.length > count, "fence reclaimed after long outage");
-      await delay(50);
-      assert.equal(controller.isLiveNote(f.note.view), false, "file capture needed");
-      for (const method of ["room_join", "room_send", "submit"]) assert.equal(calls(method).length, 0, method);
-      f.replica.editElsewhere(f.record.id, { body }); // Daemon's ordinary file capture.
-      controller.afterSave();
-      await until(() => controller.isLiveNote(f.note.view), "fresh admission after capture");
-      assert.equal(calls("room_join").length, 1);
-      assert.equal(f.note.text(), YAML + body);
-    }
+    reconnect();
+    await until(() => reports.length > before, "new connection reported");
+    await delay(60);
+    for (const method of ["room_join", "room_send", "submit"]) assert.equal(calls(method).length, 0, method);
+    const body = "offline " + BODY;
+    assert.equal(f.note.text(), YAML + body);
+    f.replica.editElsewhere(f.record.id, { body });
+    controller.afterSave();
+    await until(() => controller.isLiveNote(f.note.view), "fresh admission");
+    assert.equal(calls("room_join").length, 1);
+    const peer = await f.join(await f.peerClient());
+    f.note.cm.dispatch({ changes: { from: YAML.length, insert: "back " } });
+    await until(() => peer.text!.toString() === "back " + body, "one copy in the new room");
   } finally { controller.stop(); }
 });
 
-test("unload cancels a reconnect timer and terminal close detaches immediately", async t => {
-  for (const unload of [true, false]) {
-    const f = await fixture(t);
-    const { controller } = await attach(t, f);
-    await until(() => controller.isLiveNote(f.note.view), "initial room");
-    const timer = t.mock.method(window, "setTimeout");
-    const clear = t.mock.method(window, "clearTimeout");
+test("capture before a delayed claim refusal cannot enter a rejoined room", async t => {
+  const f = await fixture(t);
+  const { controller, report } = await attach(t, f);
+  const gate = latch(), attempted = latch();
+  try {
+    await until(() => controller.isLiveNote(f.note.view), "bound");
     const reconnect = await interruptLink(t, f);
-    const grace = timer.mock.calls.find(c => c.arguments[1] === 3000);
-    assert.ok(grace);
-    if (unload) controller.stop();
-    else f.client.close();
-    assert.equal(controller.isLiveNote(f.note.view), false);
-    assert.ok(clear.mock.calls.some(c => c.arguments[0] === grace.result));
+    f.note.cm.dispatch({ changes: { from: f.note.cm.state.doc.length, insert: " offline" } });
+    f.note.save();
+    const saved = BODY + " offline";
+    report.mock.mockImplementation(async () => { attempted.release(); await gate.wait; throw new Error("refused"); });
+    const wire = t.mock.method(sdk.Session.prototype, "request");
     reconnect();
-    controller.stop();
-    timer.mock.restore(); clear.mock.restore();
-  }
+    await attempted.wait;
+    await delay(30); // The SDK can restore subscriptions while the claim is unanswered.
+    f.replica.editElsewhere(f.record.id, { body: saved });
+    await delay(50);
+    gate.release();
+    await delay(75);
+    assert.equal(f.note.text(), YAML + saved);
+    assert.equal(f.replica.allRecords[0].body, saved);
+    assert.ok(!wire.mock.calls.some(c => ["room_join", "room_send", "submit"].includes(c.arguments[0])));
+  } finally { gate.release(); controller.stop(); }
 });
 
 test("local write awaiting dispatch blocks a join before the replica marks the record pending", async t => {
@@ -909,8 +907,10 @@ test("continuous follower typing hands off at the first quiet pause", async t =>
   replayPanes(t, f, [f.note.cm, b.cm]);
   const peer = await f.join(await f.peerClient());
   f.report(); await f.live();
-  const seen: string[] = [];
-  peer.text!.observe(() => seen.push(peer.text!.toString()));
+  let inserted = "";
+  peer.text!.observe(event => {
+    for (const op of event.delta) if (typeof op.insert === "string") inserted += op.insert;
+  });
   f.note.cm.dispatch({ changes: { from: YAML.length, insert: "a" } });
   b.cm.focus(); f.rooms.viewsChanged(b.cm);
   await until(() => b.text() === YAML + "a" + BODY, "old pane typing replayed");
@@ -920,7 +920,8 @@ test("continuous follower typing hands off at the first quiet pause", async t =>
     b.cm.dispatch({ changes: { from: YAML.length, insert: letter } });
   }
   await until(() => f.rooms.isLive(b.view), "quiet handoff");
-  assert.deepEqual(seen, ["a", "ba", "cba", "dcba", "edcba"].map(prefix => prefix + BODY));
+  assert.equal(peer.text!.toString(), "edcba" + BODY);
+  assert.equal([...inserted].sort().join(""), "abcde", "the wire may batch changes, but each insertion arrives once");
 });
 
 test("typing through the second admission read abandons the join", async t => {
@@ -960,24 +961,21 @@ for (const order of ["capture before close", "capture after checkpoint"]) test("
   assert.equal(f.replica.allRecords[0].body, body);
 });
 
-for (const when of ["before", "after"]) test("file capture " + when + " offline grace expires has no queued checkpoint", async t => {
+for (const when of ["before", "after"]) test("SDK close offline, capture " + when + " close, sends no queued checkpoint", async t => {
   const f = await fixture(t);
-  const { controller } = await attach(t, f);
+  const room = await f.join(f.client);
+  const reconnect = await interruptLink(t, f);
+  room.text!.insert(0, "offline ");
+  const body = "offline " + BODY;
   const wire = t.mock.method(sdk.Session.prototype, "request");
-  try {
-    await until(() => controller.isLiveNote(f.note.view), "bound");
-    const reconnect = await interruptLink(t, f);
-    f.note.cm.dispatch({ changes: { from: YAML.length, insert: "offline " } });
-    f.note.save();
-    const body = "offline " + BODY;
-    if (when === "before") f.replica.editElsewhere(f.record.id, { body });
-    await until(() => !controller.isLiveNote(f.note.view), "grace expired", 3500);
-    if (when === "after") f.replica.editElsewhere(f.record.id, { body });
-    reconnect();
-    await until(() => controller.isLiveNote(f.note.view), "fresh admission");
-    assert.equal(wire.mock.calls.filter(call => call.arguments[0] === "submit").length, 0);
-    assert.equal(f.replica.allRecords[0].body, body);
-  } finally { controller.stop(); }
+  if (when === "before") f.replica.editElsewhere(f.record.id, { body });
+  room.close();
+  if (when === "after") f.replica.editElsewhere(f.record.id, { body });
+  reconnect();
+  await until(() => f.client.link === "open", "restored");
+  await delay(50);
+  assert.ok(!wire.mock.calls.some(c => ["room_join", "room_send", "submit"].includes(c.arguments[0])));
+  assert.equal(f.replica.allRecords[0].body, body);
 });
 
 test("a Reading pane in an orderly flush answers not_open even for an exact fence match", async t => {
@@ -1029,4 +1027,53 @@ test("disabled published binding leaves even when the leaf still exists", async 
   assert.equal(f.rooms.isLive(f.note.view), false);
   f.rooms.viewsChanged();
   await until(() => f.calls("room_leave").length === 1, "no writable detached member");
+});
+
+for (const stage of ["admission", "flush", "handoff"]) test("dropping the link during " + stage + " cancels outstanding work", async t => {
+  const f = await fixture(t, { confirmDelayMs: null });
+  const gate = latch();
+  let heldJoin = false;
+  f.wire.mock.mockImplementation(async (...args) => {
+    const result = await f.request(...args);
+    if (stage === "admission" && args[0] === "room_join") { heldJoin = true; await gate.wait; }
+    return result;
+  });
+  const { controller, report } = await attach(t, f);
+  const timers = t.mock.method(window, "setTimeout"), clears = t.mock.method(window, "clearTimeout");
+  try {
+    if (stage === "admission") await until(() => heldJoin, "join in flight");
+    else {
+      await until(() => controller.isLiveNote(f.note.view), "bound");
+      f.note.cm.dispatch({ changes: { from: YAML.length, insert: "x" } });
+      if (stage === "flush") {
+        f.leaves.length = 0;
+        controller.roomViewsChanged();
+        await until(() => f.calls("submit").length === 1, "flush in flight");
+      } else {
+        const b = editor(t, f.file, f.note.text());
+        f.leaves.push({ view: b.view, activeTime: 2 });
+        b.cm.focus(); controller.roomViewsChanged(b.cm);
+      }
+    }
+    const armed = timers.mock.calls.find(c => stage === "flush" ? c.arguments[1] === 4000 :
+      Number(c.arguments[1]) > 0 && Number(c.arguments[1]) <= 100);
+    const reconnect = await interruptLink(t, f);
+    assert.equal(controller.isLiveNote(f.note.view), false);
+    if (stage !== "admission") {
+      assert.ok(armed);
+      assert.ok(clears.mock.calls.some(c => c.arguments[0] === armed.result), "outstanding timer cancelled at drop");
+    }
+    gate.release();
+    // The unanswered report on the new connection grants no admission.
+    const ack = latch();
+    report.mock.mockImplementation(async () => ack.wait);
+    const wire = t.mock.method(sdk.Session.prototype, "request");
+    reconnect();
+    await until(() => f.client.link === "open", "new session");
+    await delay(130);
+    assert.ok(!wire.mock.calls.some(c => ["room_join", "room_send", "submit"].includes(c.arguments[0])));
+    if (stage === "flush") assert.deepEqual(report.mock.calls.at(-1)!.arguments[0], [], "old path released");
+    controller.stop();
+    ack.release();
+  } finally { gate.release(); controller.stop(); }
 });
