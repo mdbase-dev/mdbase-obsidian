@@ -1814,16 +1814,18 @@ test("the daemon retries a stale conditional file decision against the new revis
 });
 
 test("the daemon retains 32 recent hashes and holds uncertain or oversized continuations", () => {
-  const decide = (file: string, bodies: string[], removed = false) => {
+  const decide = (file: string, bodies: string[], removed = false, initialFile = "K") => {
     let record = "K";
-    const rule = new RoomFileRule("note",file,"K",() => record,() => {},() => {});
+    const rule = new RoomFileRule("note",initialFile,"K",() => record,() => {},() => {});
     for (const body of bodies) { record = body; rule.confirmed(body, removed); }
+    rule.file = file;
     rule.reported([]); rule.advance(15_000);
     return rule.result;
   };
   const bodies = Array.from({length:33}, (_,i) => String(i));
   assert.equal(decide("1",bodies), "write");
   assert.equal(decide("0",bodies), "hold");
+  assert.equal(decide("0",bodies,false,"0"), "write", "observed agreement survives eviction from history");
   assert.equal(decide("Kabc",["Ka"],true), "hold");
   assert.equal(decide("K📝字",["K📝"]), "capture");
   assert.equal(decide("K📝",["K📝字"]), "write");
