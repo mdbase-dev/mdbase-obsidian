@@ -165,6 +165,7 @@ test("live typing converges before checkpoint, remote typing survives undo, YAML
 
 test("typing during the actual join leaves and a clean pause retries without duplication", async t => {
   const f = await fixture(t);
+  const rule = fileRule(t, f);
   const original = f.request;
   let release!: () => void;
   const hold = new Promise<void>(r => release = r);
@@ -186,7 +187,9 @@ test("typing during the actual join leaves and a clean pause retries without dup
   f.report();
   await delay(30);
   assert.equal(f.calls("room_join").length, 1, "neither unsaved nor mismatched saved text joins");
-  f.replica.editElsewhere(f.record.id, { body: BODY + " mine" });
+  rule.file = f.note.text();
+  rule.reported(f.fence.report());
+  assert.equal(rule.result, "capture");
   f.report();
   await f.live();
   assert.equal(f.note.text(), YAML + BODY + " mine");
@@ -429,6 +432,7 @@ test("ineligible views never join", async t => {
 
 for (const typed of [true, false]) test("SDK moves documents with " + (typed ? "typing while detached" : "unchanged buffer"), async t => {
   const f = await fixture(t);
+  const rule = fileRule(t, f);
   f.report(); await f.live();
   // Partition just the old member's outgoing room stream. The SDK's peer
   // discovery timeout seeds the newcomer at the newer confirmed log position.
@@ -459,7 +463,9 @@ for (const typed of [true, false]) test("SDK moves documents with " + (typed ? "
     f.report();
     await delay(25);
     assert.equal(f.calls("room_join").length, 1, "outside typing awaits capture");
-    f.replica.editElsewhere(f.record.id, { body: BODY + " first outside" });
+    rule.file = f.note.text();
+    rule.reported(f.fence.report());
+    assert.equal(rule.result, "capture");
     f.report();
     await f.live();
     assert.equal(f.note.text(), YAML + BODY + " first outside");
@@ -573,6 +579,7 @@ async function interruptLink(t: TestContext, f: Awaited<ReturnType<typeof fixtur
 
 test("link drop detaches synchronously and a fresh admission carries new typing once", async t => {
   const f = await fixture(t);
+  const rule = fileRule(t, f);
   const { controller, reports } = await attach(t, f);
   const wire = t.mock.method(sdk.Session.prototype, "request");
   const calls = (method: string) => wire.mock.calls.filter(c => c.arguments[0] === method);
@@ -591,7 +598,10 @@ test("link drop detaches synchronously and a fresh admission carries new typing 
     for (const method of ["room_join", "room_send", "submit"]) assert.equal(calls(method).length, 0, method);
     const body = "offline " + BODY;
     assert.equal(f.note.text(), YAML + body);
-    f.replica.editElsewhere(f.record.id, { body });
+    rule.file = f.note.text();
+    rule.left();
+    rule.reported(reports.at(-1)!);
+    assert.equal(rule.result, "capture");
     controller.afterSave();
     await until(() => controller.isLiveNote(f.note.view), "fresh admission");
     assert.equal(calls("room_join").length, 1);
@@ -603,6 +613,7 @@ test("link drop detaches synchronously and a fresh admission carries new typing 
 
 test("capture before a delayed claim refusal cannot enter a rejoined room", async t => {
   const f = await fixture(t);
+  const rule = fileRule(t, f);
   const { controller, report } = await attach(t, f);
   const gate = latch(), attempted = latch();
   try {
@@ -616,7 +627,8 @@ test("capture before a delayed claim refusal cannot enter a rejoined room", asyn
     reconnect();
     await attempted.wait;
     await delay(30); // The SDK can restore subscriptions while the claim is unanswered.
-    f.replica.editElsewhere(f.record.id, { body: saved });
+    rule.file = f.note.text();
+    rule.reported([]);
     await delay(50);
     gate.release();
     await delay(75);
@@ -666,16 +678,21 @@ test("a replica deletion before Obsidian closes the leaf never recreates the rec
 
 test("plugin unload closes the editable source immediately", async t => {
   const f = await fixture(t, { confirmDelayMs: null });
+  const peer = await f.join(await f.peerClient());
+  const flush = t.mock.method(Object.getPrototypeOf(peer) as RoomHandle, "flush");
+  const submit = t.mock.method(f.client, "submit");
   const { controller } = await attach(t, f);
   await until(() => controller.isLiveNote(f.note.view), "attached");
   f.note.cm.dispatch({ changes: { from: f.note.cm.state.doc.length, insert: " last" } });
+  f.note.save();
   controller.stop();
-  assert.equal(controller.isLiveNote(f.note.view), false, "Obsidian unload proceeds immediately");
-  await until(() => f.calls("submit").length === 1, "final checkpoint pending");
-  await until(() => f.client.link === "closed", "source closed without waiting for confirmation", 400);
-  f.replica.confirmAll();
-  await until(() => f.client.link === "closed", "client closed after flush");
-  assert.equal(f.replica.allRecords[0].body, BODY + " last");
+  assert.equal(controller.isLiveNote(f.note.view), false);
+  assert.equal(flush.mock.callCount(), 0);
+  assert.equal(submit.mock.callCount(), 1, "one conditional close checkpoint attempted");
+  const op = submit.mock.calls[0].arguments[0][0];
+  assert.ok(op.kind === "update" && op.ifRevision);
+  await until(() => f.client.link === "closed", "unload closed the client without waiting for a checkpoint");
+  assert.equal(f.note.view.lastSavedData, YAML + BODY + " last");
 });
 
 function latch() {
@@ -771,12 +788,14 @@ for (const checkpoint of [false, true]) test("review handoff with peer insert an
 
 for (const reason of ["withdrawn marker", "refused claim"]) test("review ordinary file capture during SDK rejoin with " + reason, async t => {
   const f = await fixture(t);
+  const rule = fileRule(t, f);
   const { controller, report } = await attach(t, f);
   try {
     await until(() => controller.isLiveNote(f.note.view), "bound");
     const reconnect = await interruptLink(t, f);
     f.note.cm.dispatch({ changes: { from: f.note.cm.state.doc.length, insert: " offline" } });
     f.note.save();
+    rule.file = f.note.text();
     const saved = f.note.text().slice(YAML.length);
     if (reason === "withdrawn marker") (f.replica as unknown as { opts: MemoryReplicaOptions }).opts.features = ["fence","room-v1"];
     else report.mock.mockImplementation(async () => { throw new Error("no claim on new session"); });
@@ -788,7 +807,7 @@ for (const reason of ["withdrawn marker", "refused claim"]) test("review ordinar
       const result = await request.apply(this, args);
       if (!captured && args[0] === "room_join") {
         captured = true;
-        f.replica.editElsewhere(f.record.id, { body: saved });
+        rule.reported([]);
       }
       return result;
     });
@@ -796,7 +815,7 @@ for (const reason of ["withdrawn marker", "refused claim"]) test("review ordinar
     await until(() => !controller.isLiveNote(f.note.view) && f.client.link === "open", "ordinary editing");
     // If a safe implementation never rejoins, the ordinary file path still runs.
     await delay(600);
-    if (!captured) f.replica.editElsewhere(f.record.id, { body: saved });
+    if (!captured) rule.reported([]);
     assert.equal(f.replica.allRecords[0].body, saved, "a captured file and the room must not each add the offline suffix");
     assert.equal(f.note.text(), YAML + saved);
   } finally { controller.stop(); }
@@ -963,17 +982,20 @@ test("typing through the second admission read abandons the join", async t => {
 
 for (const order of ["capture before close", "capture after checkpoint"]) test("SDK conditional close: " + order, async t => {
   const f = await fixture(t);
+  const rule = fileRule(t, f);
   const peer = await f.join(f.client);
   const submit = t.mock.method(f.client, "submit");
   peer.text!.insert(peer.text!.length, " once");
   const body = BODY + " once";
-  if (order === "capture before close") f.replica.editElsewhere(f.record.id, { body });
+  rule.file = YAML + body;
+  if (order === "capture before close") rule.reported([]);
   peer.close();
   await until(() => f.calls("room_leave").length === 1, "SDK left");
   if (order === "capture after checkpoint") {
     assert.equal(f.replica.allRecords[0].body, body, "close checkpoint confirmed before file comparison");
     // A file comparison that sees the saved text already confirmed emits no edit.
-    if (f.replica.allRecords[0].body !== body) f.replica.editElsewhere(f.record.id, { body });
+    rule.reported([]);
+    assert.equal(rule.result, "equal");
   }
   await delay(100);
   assert.equal(f.calls("submit").length, 1, "single conditional attempt");
@@ -985,14 +1007,16 @@ for (const order of ["capture before close", "capture after checkpoint"]) test("
 
 for (const when of ["before", "after"]) test("SDK close offline, capture " + when + " close, sends no queued checkpoint", async t => {
   const f = await fixture(t);
+  const rule = fileRule(t, f);
   const room = await f.join(f.client);
   const reconnect = await interruptLink(t, f);
   room.text!.insert(0, "offline ");
   const body = "offline " + BODY;
+  rule.file = YAML + body;
   const wire = t.mock.method(sdk.Session.prototype, "request");
-  if (when === "before") f.replica.editElsewhere(f.record.id, { body });
+  if (when === "before") rule.reported([]);
   room.close();
-  if (when === "after") f.replica.editElsewhere(f.record.id, { body });
+  if (when === "after") rule.reported([]);
   reconnect();
   await until(() => f.client.link === "open", "restored");
   await delay(50);
@@ -1103,6 +1127,7 @@ for (const stage of ["admission", "flush", "handoff"]) test("dropping the link d
 
 test("a surviving peer can checkpoint typing already captured from a disconnected editor", async t => {
   const f = await fixture(t);
+  const rule = fileRule(t, f);
   const { controller } = await attach(t, f);
   const peerClient = await f.peerClient();
   const peer = await f.join(peerClient);
@@ -1127,7 +1152,9 @@ test("a surviving peer can checkpoint typing already captured from a disconnecte
     await submitted.wait;
     await delay(5000); // Reproduce the original five-second daemon comparison. The daemon owns this delay.
     assert.equal(f.replica.allRecords[0].body, BODY);
-    f.replica.editElsewhere(f.record.id, { body: BODY + "!" });
+    rule.file = f.note.text();
+    rule.reported([]);
+    assert.equal(rule.result, "capture");
     await until(() => peer.text!.toString() === BODY + "!!", "surviving dirty peer integrated file capture");
     checkpoint.release();
     await flushed;
@@ -1427,8 +1454,8 @@ for (const cause of ["rename", "delete"]) test("vault event ends an existing flu
     report.mock.mockImplementation(async () => ack.wait);
     if (cause === "rename") f.file.path = "Folder/other.md";
     // Drive the same callback used by Obsidian's vault.
-    if (cause === "rename") controller.reportRename();
-    else (controller as unknown as {reportDelete(file: typeof f.file):void}).reportDelete(f.file);
+    if (cause === "rename") controller.reportRename(f.file);
+    else controller.reportDelete(f.file);
     await until(() => f.calls("room_leave").length === 1, "leave without waiting for confirmation", 350);
     ack.release();
   } finally { f.replica.confirmAll(); controller.stop(); }
@@ -1558,4 +1585,65 @@ test("an unavailable outgoing snapshot closes without flushing", async t => {
   await until(() => f.calls("room_leave").length === 1,"closed");
   assert.equal(flush.mock.callCount(),0);
   assert.equal(f.fence.report().length,0);
+});
+
+test("the file comparison starts from the last agreement while the rule held", () => {
+  let record = "old";
+  const rule = new RoomFileRule("note.md", YAML + record, record, () => record,
+    body => { record = body; }, () => assert.fail("later file-only edit should be captured"));
+  record = "new";
+  rule.confirmed(record);
+  rule.file = YAML + record;
+  rule.file = YAML + "replacement";
+  rule.reported([]);
+  assert.deepEqual([rule.result,record],["capture","replacement"]);
+});
+
+test("the real editor answers even before layout reconciliation sees a reopened pane", async t => {
+  const f = await fixture(t, {confirmDelayMs:null});
+  f.report(); await f.live();
+  f.note.cm.dispatch({changes:{from:YAML.length,insert:"A"}});
+  const old = f.note.text();
+  f.leaves.length = 0; f.rooms.viewsChanged();
+  try {
+    await until(() => f.calls("submit").length === 1, "retention began");
+    const b = editor(t, {path:PATH}, old + "B");
+    f.leaves.push({view:b.view,activeTime:2});
+    assert.deepEqual(f.fence.report(), [{path:"note.md", dirty:false, buffer:hashText(b.text())}]);
+    assert.deepEqual(f.fence.apply({path:"note.md", base:hashText(old), expected:hashText("R"+old), edits:[[0,0,"R"]]}),
+      {outcome:"buffer_changed", buffer:b.text()});
+    f.rooms.viewsChanged();
+    await until(() => f.calls("room_leave").length === 1,"pending flush ended before confirmation",350);
+  } finally { f.replica.confirmAll(); }
+});
+
+test("a Reading pane flushing through unload keeps its real fence answer", async t => {
+  const f = await fixture(t, {confirmDelayMs:null});
+  const offer = t.mock.method(f.client,"offerFence");
+  const {controller} = await attach(t,f);
+  await until(() => controller.isLiveNote(f.note.view),"bound");
+  f.note.cm.dispatch({changes:{from:YAML.length,insert:"R"}});
+  f.note.save(); f.note.view.getMode = () => "preview";
+  controller.roomViewsChanged();
+  await until(() => f.calls("submit").length === 1,"Reading flush started");
+  controller.stop();
+  const hash = hashText(f.note.text());
+  try {
+    const handler = offer.mock.calls[0].arguments[0];
+    assert.deepEqual(await handler({path:"note.md",base:hash,expected:hash,edits:[]}), {outcome:"applied"});
+  } finally { f.replica.confirmAll(); }
+  await until(() => f.client.link === "closed","flush finished");
+});
+
+test("stop sees a source pane reopened before its layout callback", async t => {
+  const f = await fixture(t, {confirmDelayMs:null});
+  f.report(); await f.live();
+  f.note.cm.dispatch({changes:{from:YAML.length,insert:"p"}});
+  f.leaves.length = 0; f.rooms.viewsChanged();
+  await until(() => f.calls("submit").length === 1,"closed pane flushing");
+  f.leaves.push({view:f.note.view,activeTime:1});
+  try {
+    void f.rooms.stop();
+    await until(() => f.calls("room_leave").length === 1,"editable path released at unload",350);
+  } finally { f.replica.confirmAll(); }
 });
