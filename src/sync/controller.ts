@@ -19,7 +19,7 @@ import type { DirectFailure, MergePrompt, NativeView, SyncTotals } from "./nativ
 import type { ActivityEntry, CollectionInclusion, DeviceFilter } from "./native/device";
 import type { EditorView } from "@codemirror/view";
 import type { NoteRooms } from "./noteRooms";
-import { EditorFence, type WorkspaceLike } from "./editorFence";
+import { EditorFence, supportsFileRooms, type WorkspaceLike } from "./editorFence";
 
 export type SyncKind = "cloud" | "private";
 export type HoldChoice = "keep_mine" | "take_theirs" | "keep_both" | "delete";
@@ -427,15 +427,17 @@ export class SyncController {
       const fence = new EditorFence(this.host.workspace(), prefix);
       this.client = client;
       let rooms: NoteRooms | undefined;
+      let connection = 0;
       let reportVersion = 0;
       this.reportOpenNotes = async () => {
+        const issuedOn = connection;
         const version = ++reportVersion;
         const current = () => this.client === client && version === reportVersion && client.link === "open";
         rooms?.viewsChanged();
         const entries = fence.report();
         try { await client.reportFence(entries); }
         catch (error) {
-          if (version === reportVersion) rooms?.reported([]);
+          if (issuedOn === connection) rooms?.reported([]);
           throw error;
         }
         if (!current() || !supportsFileRooms(client)) return;
@@ -450,13 +452,15 @@ export class SyncController {
         rooms.reported(entries);
       };
       client.offerFence(async (request) => {
-        if (client.link !== "open" || (this.client !== client && !fence.finishing?.has(request.path)))
+        if (client.link !== "open" || (this.client !== client && !rooms?.isFlushing(request.path)))
           throw new Error("The editor fence is unavailable");
+        rooms?.viewsChanged();
         return fence.apply(request);
       });
       const onLink = (state: MdbaseClient["link"]) => {
+        connection++;
         reportVersion++;
-        if (state !== "open" || !supportsFileRooms(client)) rooms?.reported([]);
+        if (!supportsFileRooms(client)) rooms?.reported([]);
         if (this.client !== client) return;
         this.set({ link: state === "open" ? "open" : state === "reconnecting" ? "connecting" : "failed" });
         if (state === "open") void this.reportFence();
@@ -525,10 +529,16 @@ export class SyncController {
 
   private reportsRooms(): boolean {
     const client = this.client;
-    return !!this.rooms && client?.link === "open" && supportsFileRooms(client);
+    return !!this.rooms && !!client && supportsFileRooms(client);
   }
 
-  reportRename(): void {
+  reportDelete(file: { path: string }): void {
+    this.rooms?.viewsChanged(undefined, file);
+    if (this.reportsRooms()) this.reportFenceSoon();
+  }
+
+  reportRename(file?: { path: string }): void {
+    if (file) this.rooms?.viewsChanged(undefined, file);
     if (this.reportsRooms()) void this.reportFence();
   }
 
@@ -786,8 +796,4 @@ function heldFile(hold: Hold): HeldFile {
 export function safeFolderName(value: string): string {
   const cleaned = value.replace(/[\\/:*?"<>|]/g, " ").replace(/\s+/g, " ").trim().replace(/^\.+/, "");
   return cleaned || "mdbase";
-}
-
-function supportsFileRooms(client: MdbaseClient): boolean {
-  return ["fence", "room-v1", "room-file-v1"].every(marker => client.hello?.features.includes(marker));
 }

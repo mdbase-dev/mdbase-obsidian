@@ -278,7 +278,6 @@ export default class MdbasePlugin extends Plugin {
     this.registerEditorExtension(EditorView.domEventHandlers({
       focus: (_event, cm) => this.syncController.roomViewsChanged(cm),
     }));
-    this.registerEvent(this.app.vault.on("rename", () => this.syncController.reportRename()));
     this.registerEvent(this.app.workspace.on("layout-change", reportOpenNotes));
     this.registerEvent(this.app.workspace.on("file-open", reportOpenNotes));
     this.registerEvent(this.app.workspace.on("editor-change", reportOpenNotes));
@@ -929,10 +928,12 @@ export default class MdbasePlugin extends Plugin {
       if (file instanceof TFile) this.onVaultModify(file);
     }));
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
+      this.syncController.reportRename(file);
       if (file instanceof TFile) this.onVaultRename(file, oldPath);
       else if (file instanceof TFolder) this.onVaultFolderChange(oldPath, file.path);
     }));
     this.registerEvent(this.app.vault.on("delete", (file) => {
+      this.syncController.reportDelete(file);
       if (file instanceof TFile) this.onVaultDelete(file);
       else if (file instanceof TFolder) this.onVaultFolderChange(file.path);
     }));

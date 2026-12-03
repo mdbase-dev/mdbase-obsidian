@@ -12,9 +12,14 @@
  * Adapted from the mdbase obsidian-runtime package's `ObsidianEditorFence`.
  */
 
+import type { MdbaseClient } from "@mdbase-dev/sdk/thin-client";
 import type { EditorView } from "@codemirror/view";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
+
+export function supportsFileRooms(client: MdbaseClient): boolean {
+  return client.link === "open" && ["fence", "room-v1", "room-file-v1"].every(marker => client.hello?.features.includes(marker));
+}
 
 /** The parts of Obsidian's `Editor` used. Offsets are UTF-16 code units. */
 export interface EditorLike {
@@ -169,7 +174,7 @@ export class EditorFence {
   boundView?: (file: NonNullable<MarkdownViewLike["file"]>) => MarkdownViewLike | undefined;
 
   /** Keep a closing room claimed until its last checkpoint settles. */
-  finishing?: ReadonlyMap<string, FenceEntry>;
+  finishing?: ReadonlyMap<string, string>;
 
   private fencedViews(path?: string): Map<string, MarkdownViewLike[]> {
     const groups = this.viewsByPath(path);
@@ -185,21 +190,19 @@ export class EditorFence {
   /** Every open note in the collection with its dirty flag and buffer hash. */
   report(): FenceEntry[] {
     const groups = this.fencedViews();
-    const entries: FenceEntry[] = [];
-    for (const { path, buffer, dirty } of this.finishing?.values() ?? []) {
-      groups.delete(path);
-      entries.push({ path, buffer, dirty });
-    }
-    return entries.concat(Array.from(groups, ([path, views]) => ({
+    const entries = Array.from(groups, ([path, views]) => ({
       path,
       dirty: views.some(view => this.dirty(view)),
       buffer: hashText(this.answeringView(views).getViewData()),
-    })));
+    }));
+    for (const [path, buffer] of this.finishing ?? []) {
+      if (!groups.has(path)) entries.push({ path, buffer, dirty: false });
+    }
+    return entries;
   }
 
   /** Obsidian replays an edit made through one source editor across the note's splits. */
   apply(request: FenceRequest): FenceOutcome {
-    if (this.finishing?.has(request.path)) return { outcome: "not_open" };
     const views = this.fencedViews(request.path).get(request.path);
     if (!views) return { outcome: "not_open" };
     const view = this.answeringView(views);

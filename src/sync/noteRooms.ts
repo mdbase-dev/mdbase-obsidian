@@ -1,13 +1,13 @@
 /** Live rooms on a daemon-owned vault. A TFile follows an Obsidian rename and
  * is shared by all the leaves showing that file. Only one leaf sends edits. */
-import { Compartment, StateEffect, Text } from "@codemirror/state";
+import { Compartment, EditorState, StateEffect, Text } from "@codemirror/state";
 import { EditorView, ViewPlugin, type PluginValue } from "@codemirror/view";
 import { isMdbaseError, type MdbaseClient, type Peer, type PlainValue, type RecordView } from "@mdbase-dev/sdk/thin-client";
 import { joinRoom, type RoomHandle } from "@mdbase-dev/sdk/room";
 import { roomBinding, showRoomPeers, showRoomText, type RoomPeer, type RoomSelection } from "@mdbase-dev/ui/room";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { ContentString, createRelativePositionFromTypeIndex, getItem, type Text as RoomText, type Transaction } from "yjs";
-import { hashText, type EditorFence, type FenceEntry, type MarkdownViewLike } from "./editorFence";
+import { hashText, supportsFileRooms, type EditorFence, type FenceEntry, type MarkdownViewLike } from "./editorFence";
 
 const mode = new Compartment();
 // Stay well above Obsidian’s measured split replay latency (about 10 ms).
@@ -63,6 +63,7 @@ export function roomCursors(peers: readonly Peer[]): RoomPeer[] {
 type File = NonNullable<MarkdownViewLike["file"]>;
 interface Note {
   file: File;
+  snapshot?: string;
   view: MarkdownViewLike;
   cm: EditorView;
   before: Text;
@@ -76,18 +77,31 @@ interface Note {
   peers: RoomPeer[];
 }
 
+interface FlushingLeave {
+  file: File;
+  path: string;
+  buffer: string;
+  done: Promise<void>;
+  end: () => void;
+}
+
 export class NoteRooms {
   private notes = new Map<File, Note>();
   private held = new Set<string>();
-  private closing = new Map<string, FenceEntry & { done: Promise<void>; close: () => void }>();
+  private closing = new Set<FlushingLeave>();
+  private retained = new Map<string, string>();
 
   constructor(private client: MdbaseClient, private fence: EditorFence, private changed: () => void,
     private afterLeave: () => void) {
-    fence.finishing = this.closing;
+    fence.finishing = this.retained;
     fence.boundView = file => {
       const note = this.notes.get(file);
       return note?.bound && note.cm.plugin(note.bound.plugin) ? note.view : undefined;
     };
+  }
+
+  isFlushing(path: string): boolean {
+    return [...this.closing].some(leave => leave.path === path);
   }
 
   isLive(view: unknown): boolean {
@@ -96,16 +110,12 @@ export class NoteRooms {
 
   reported(entries: readonly FenceEntry[]): void {
     this.held = new Set(entries.map(e => e.path));
-    for (const finishing of this.closing.values()) if (!this.held.has(finishing.path)) finishing.close();
-    for (const n of this.notes.values()) {
-      if (!this.held.has(this.fence.toCollection(n.file.path) ?? "")) this.leave(n, "close");
-    }
-    if (!entries.length) return;
     this.viewsChanged();
+    if (!entries.length || !supportsFileRooms(this.client)) return;
     const groups = this.fence.viewsByPath();
     for (const entry of entries) {
       const views = groups.get(entry.path);
-      if (!views || entry.dirty || this.closing.has(entry.path)) continue;
+      if (!views || entry.dirty) continue;
       const view = this.fence.answeringView(views);
       const cm = view.editor.cm;
       const file = view.file;
@@ -116,8 +126,17 @@ export class NoteRooms {
     }
   }
 
+  private heldPath(file: File): string | null {
+    const path = this.fence.toCollection(file.path);
+    return path !== null && supportsFileRooms(this.client) && this.held.has(path) ? path : null;
+  }
+
+  private ownsEditor(n: Note): boolean {
+    return n.view.file === n.file && n.view.editor.cm === n.cm;
+  }
+
   private unchanged(n: Note): boolean {
-    return n.view.file === n.file && n.view.getMode() === "source" && n.view.editor.cm === n.cm && n.cm.state.doc === n.before;
+    return this.ownsEditor(n) && n.view.getMode() === "source" && n.cm.state.doc === n.before;
   }
 
   private async join(n: Note, path: string): Promise<void> {
@@ -148,7 +167,7 @@ export class NoteRooms {
     const ledger = this.client.ledger.getSnapshot();
     if (record.state.state !== "confirmed" || record.state.hold || record.state.unresolved ||
         !ledger.restored || ledger.pending.some(write => write.records.includes(record.id)) ||
-        this.fence.toCollection(n.file.path) !== record.path || !this.held.has(record.path) ||
+        this.heldPath(n.file) !== record.path ||
         !this.unchanged(n) || this.fence.dirty(n.view)) return false;
     const source = Text.of(n.view.getViewData().split("\n"));
     return source.sliceString(bodyFrom(source)) === record.body;
@@ -157,7 +176,7 @@ export class NoteRooms {
   private live(n: Note): void {
     const room = n.handle!;
     if (this.notes.get(n.file) !== n) return;
-    if (!room.writer) { this.leave(n, "close"); return; }
+    if (!room.writer || this.heldPath(n.file) === null) { this.leave(n, "close"); return; }
     if (n.bound && room.status === "live" && n.bound.text === room.text) return;
     if (n.bound) this.detach(n);
     if (!this.unchanged(n)) { this.leave(n, "close"); return; }
@@ -169,6 +188,9 @@ export class NoteRooms {
     this.bind(n);
   }
 
+  // The live room already holds the file rule. This read covers changes between
+  // the path read and joining. Subsequent holds concern the header; body entries
+  // arrive through the room and Obsidian reports a file move.
   private async admit(n: Note): Promise<void> {
     n.admission = "checking";
     try {
@@ -217,10 +239,24 @@ export class NoteRooms {
     const plugin: ViewPlugin<PluginValue> | undefined = Array.isArray(binding) ? binding.find(e => e instanceof ViewPlugin) : undefined;
     if (!plugin) { this.leave(n, "close"); return; }
     const guard = (tr: Transaction) => {
+      if (!this.ownsEditor(n) || this.heldPath(n.file) === null) { this.viewsChanged(); return; }
       if (tr.origin !== cm.plugin(plugin) && tr.changed.has(text) && !roomTextFits(cm.state.doc, range.editorFrom(cm.state.doc), text))
         this.leave(n, "close");
     };
-    const extension = [binding, EditorView.updateListener.of(update => {
+    const extension = [binding, EditorState.transactionExtender.of(tr => {
+      // A reused leaf may dispatch the new file into this same CM. Remove the
+      // old plugin in that transaction before its update() can send the bytes.
+      if (tr.docChanged && (!this.ownsEditor(n) || this.heldPath(n.file) === null)) {
+        queueMicrotask(() => this.viewsChanged());
+        return { effects: mode.reconfigure([]) };
+      }
+      return null;
+    }), EditorView.updateListener.of(update => {
+      if ((update.docChanged || update.transactions.some(tr => tr.reconfigured)) && this.ownsEditor(n)) {
+        n.before = update.state.doc;
+        try { n.snapshot = n.view.getViewData(); }
+        catch { n.snapshot = undefined; }
+      }
       if (update.docChanged) {
         n.changedAt = performance.now();
         if (n.handoff !== undefined) {
@@ -228,7 +264,7 @@ export class NoteRooms {
           queueMicrotask(() => this.viewsChanged());
         }
       }
-      if (!cm.plugin(plugin)) queueMicrotask(() => this.leave(n, "close"));
+      if (!cm.plugin(plugin)) queueMicrotask(() => this.viewsChanged());
     }), EditorView.domEventHandlers({
       blur: () => publish(null),
       focus: () => publish(current),
@@ -254,7 +290,6 @@ export class NoteRooms {
     this.clearHandoff(n);
     n.bound.unwatch();
     n.bound = undefined;
-    n.before = n.cm.state.doc;
     if (mode.get(n.cm.state) !== undefined) n.cm.dispatch({ effects: mode.reconfigure([]) });
     if (n.off) this.client.presence.update(n.id!, { selection: null });
     this.changed();
@@ -263,17 +298,25 @@ export class NoteRooms {
   /** Layout, focus, and editor changes are observed before the debounced
    * report. Wait for a split's outstanding 'set' replay before handing it
    * the binding, otherwise that replay can insert the peer's text twice. */
-  viewsChanged(focused?: EditorView): void {
-    if (!this.notes.size) return;
+  viewsChanged(focused?: EditorView, changedFile?: File): void {
+    if (!this.notes.size && !this.closing.size) return;
     const groups = this.fence.viewsByPath();
+    const affected = (file: File) => changedFile && (file === changedFile || file.path.startsWith(changedFile.path + "/"));
+    for (const leave of this.closing) {
+      const views = groups.get(leave.path);
+      if (affected(leave.file) || this.heldPath(leave.file) !== leave.path || views?.some(v => v.getMode() === "source")) leave.end();
+      else if (views) this.retained.delete(leave.path);
+      else this.retained.set(leave.path, leave.buffer);
+    }
     for (const n of this.notes.values()) {
-      const path = this.fence.toCollection(n.file.path);
-      const views = path === null ? [] : groups.get(path) ?? [];
+      const path = this.heldPath(n.file);
+      if (affected(n.file) || path === null) { this.leave(n, "close"); continue; }
+      const views = groups.get(path) ?? [];
       const candidates = views.filter(v => v.file === n.file && v.getMode() === "source" && v.editor.cm);
       const next = candidates.find(v => v.editor.cm === focused) ?? candidates.find(v => v.editor.cm!.hasFocus)
         ?? (candidates.includes(n.view) ? n.view : candidates[0]);
-      if (n.bound && !n.cm.plugin(n.bound.plugin)) { this.leave(n, "close"); continue; }
       if (!next) { this.leave(n); continue; }
+      if (n.bound && !n.cm.plugin(n.bound.plugin)) { this.leave(n, "close"); continue; }
       if (!n.bound) {
         if (!this.unchanged(n) || !next.editor.cm!.state.doc.eq(n.before)) this.leave(n, "close");
         else if (next !== n.view) {
@@ -308,28 +351,40 @@ export class NoteRooms {
     if (n.off) { n.off(); void this.client.presence.leave(n.id!); }
     const room = n.handle;
     if (!room) return;
+    const path = this.heldPath(n.file);
+    for (const leave of this.closing) if (leave.path === path) leave.end();
     if (how === "ended") { if (n.admission === "admitted") this.afterLeave(); return; }
-    const path = this.fence.toCollection(n.file.path);
     const close = () => { room.close(); if (n.admission === "admitted") this.afterLeave(); };
-    if (how === "close" || path === null || this.client.link !== "open" || !this.held.has(path)) { close(); return; }
-    // Snapshot the outgoing editor even if Obsidian has already reused its leaf.
-    const buffer = hashText(n.view.file === n.file ? n.view.getViewData() : n.cm.state.sliceDoc());
+    // Flush only while this session holds the rule and no source pane can take
+    // further typing. Reading panes continue reporting their own save state.
+    if (how === "close" || path === null || n.snapshot === undefined) { close(); return; }
+    const views = this.fence.viewsByPath(path).get(path);
+    if (views?.some(v => v.getMode() === "source")) {
+      close();
+      return;
+    }
+    const buffer = hashText(n.snapshot);
     let finish!: () => void;
     const done = new Promise<void>(resolve => { finish = resolve; });
-    const end = () => {
-      if (this.closing.get(path)?.done !== done) return;
-      window.clearTimeout(timer);
-      close();
-      this.closing.delete(path);
-      finish();
+    const leave: FlushingLeave = {
+      file: n.file, path, buffer, done,
+      end: () => {
+        if (!this.closing.delete(leave)) return;
+        window.clearTimeout(timer);
+        this.retained.delete(path);
+        close();
+        finish();
+      },
     };
-    const timer = window.setTimeout(end, FLUSH_MS);
-    this.closing.set(path, { path, dirty: false, buffer, done, close: end });
-    void room.flush().then(end, end);
+    const timer = window.setTimeout(leave.end, FLUSH_MS);
+    this.closing.add(leave);
+    if (!views) this.retained.set(path, buffer);
+    void room.flush().then(leave.end, leave.end);
   }
 
   async stop(): Promise<void> {
-    for (const n of this.notes.values()) this.leave(n);
-    await Promise.all(Array.from(this.closing.values(), entry => entry.done));
+    for (const n of this.notes.values()) this.leave(n, "close");
+    this.viewsChanged();
+    await Promise.all(Array.from(this.closing, leave => leave.done));
   }
 }
