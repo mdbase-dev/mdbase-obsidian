@@ -1,6 +1,6 @@
 {
   "name": "mdbase-obsidian",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "description": "mdbase types and sync for Obsidian",
   "main": "main.js",
   "type": "module",
