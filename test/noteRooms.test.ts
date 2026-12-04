@@ -1347,7 +1347,7 @@ test("a plain save after the room closes is captured after the wait with the pat
 
 test("file rule compares once after a release or a clean report matching the saved file", () => {
   for (const [file, record, prior, expected] of [
-    ["new", "new", "", "equal"], ["past", "other", "past", "write"], ["base x", "base bx", "", "write"],
+    ["new", "new", "", "equal"], ["past", "other", "past", "write"], ["base x", "base xb", "", "write"], ["base x", "base bx", "", "hold"],
     ["replacement", "base", "", "capture"], ["bas", "base", "", "capture"], ["base abc", "base ac", "", "hold"], ["mine", "theirs", "other", "hold"],
   ]) {
     let captures = 0, holds = 0;

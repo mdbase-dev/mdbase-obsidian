@@ -11,7 +11,35 @@ function subsequence(short: string, long: string): boolean {
   return !!next.done;
 }
 
-// Port of core/merge/{body,diff}.rs at 79b5aa427. Keep line terminators
+// Scalar range of `text` left after trimming what it shares with `other`,
+// prefix first.
+function changedRegion(text: string[], other: string[]): [number, number] {
+  let prefix = 0;
+  while (prefix < text.length && prefix < other.length && text[prefix] === other[prefix]) prefix++;
+  let suffix = 0;
+  while (suffix < text.length - prefix && suffix < other.length - prefix
+    && text[text.length - suffix - 1] === other[other.length - suffix - 1]) suffix++;
+  return [prefix, text.length - suffix];
+}
+
+// A chunk both sides changed differently. The longer side wins only when the
+// shorter one kept everything agreed and the longer one is the shorter plus a
+// single insertion outside what the shorter one changed.
+function sameChunk(known: string, mine: string, theirs: string, removed: boolean): string | undefined {
+  const bytes = [mine, theirs].map(text => Buffer.byteLength(text));
+  let short: string, long: string;
+  if (bytes[0] < bytes[1]) [short, long] = [mine, theirs];
+  else if (!removed && bytes[1] < bytes[0]) [short, long] = [theirs, mine];
+  else return;
+  if (!subsequence(known, short)) return;
+  const scalars = Array.from(short);
+  const [at, end] = changedRegion(scalars, Array.from(long));
+  const [from, to] = changedRegion(scalars, Array.from(known));
+  if (at === end && (at <= from || at >= to)) return long;
+}
+
+// Port of core/merge/{body,diff}.rs with the same-chunk rule of ADR 0015
+// §8.3 step 3. Keep line terminators
 // and the forward/reverse Myers tie-breaks: repeated equal lines can select
 // different ancestors under other longest-common-subsequence algorithms.
 const maxBytes = 1_048_576;
@@ -73,7 +101,7 @@ function align(base: string[], side: string[], budget: Budget): Int32Array | und
   return matches;
 }
 
-function mergeBody(base: string, file: string, record: string, removed: boolean): string | undefined {
+export function mergeBody(base: string, file: string, record: string, removed: boolean): string | undefined {
   if ([base, file, record].some(text => Buffer.byteLength(text) > maxBytes)) return;
   if (record === base) return file;
   const [b, f, r] = [base, file, record].map(text => text.match(/[^\n]*\n|[^\n]+$/g) ?? []);
@@ -89,9 +117,12 @@ function mergeBody(base: string, file: string, record: string, removed: boolean)
     const re = anchor === b.length ? r.length : inRecord[anchor];
     const known = b.slice(bi, anchor).join(""), mine = f.slice(fi, fe).join(""), theirs = r.slice(ri, re).join("");
     if (mine === theirs || theirs === known) output.push(mine);
-    else if (mine === known || (subsequence(known, mine) && subsequence(mine, theirs))) output.push(theirs);
-    else if (!removed && subsequence(known, theirs) && subsequence(theirs, mine)) output.push(mine);
-    else return;
+    else if (mine === known) output.push(theirs);
+    else {
+      const taken = sameChunk(known, mine, theirs, removed);
+      if (taken === undefined) return;
+      output.push(taken);
+    }
     if (anchor < b.length) output.push(b[anchor]);
     bi = anchor + 1; fi = fe + 1; ri = re + 1;
   }

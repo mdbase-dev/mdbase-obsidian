@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { hashText } from "../src/sync/editorFence";
-import { RoomFileRule } from "./roomFileRule";
+import { mergeBody, RoomFileRule } from "./roomFileRule";
 
-// Daemon 79b5aa427, native/file_reopen/room_exit.rs. Each submitted Document
+// Daemon native/file_reopen/room_exit.rs. Each submitted Document
 // carries the revision it was compared against. The fixture delivers its receipt separately.
 function handoff(base: string, initial = base, header = "") {
   let record = initial, revision = 1, holds = 0;
@@ -107,10 +107,10 @@ test("a refusal retries the current contents against the old agreement", () => {
   const f = handoff(base);
   f.confirm(first); f.rule.file = second; f.rule.reported([]); f.rule.advance(15_000);
   assert.deepEqual(f.captures, [both]);
-  f.confirm("Axx\n\nB!"); f.rule.file = "A\n\nx\n\nB!!";
+  f.confirm("Axx\n\nB!"); f.rule.file = "A\n\nxy\n\nB!";
   assert.deepEqual(f.captures, [both]);
   f.settle(false);
-  assert.deepEqual(f.captures, [both, "Axx\n\nx\n\nB!!"]);
+  assert.deepEqual(f.captures, [both, "Axx\n\nxy\n\nB!"]);
   f.settle(true); assert.equal(f.rule.file, f.record);
 });
 
@@ -132,9 +132,34 @@ test("combined header and merged body exceed the synced-record limit", () => {
   assert.deepEqual([f.holds, f.captures], [1, []]);
 });
 
-test("a proved insertion can continue on the file side", () => {
-  const f = handoff("base"); f.confirm("base ac"); f.rule.file = "base abc"; f.rule.reported([]); f.rule.advance(15_000);
+test("an insertion after the confirmed text continues on the file side", () => {
+  const f = handoff("base"); f.confirm("base ab"); f.rule.file = "base abc"; f.rule.reported([]); f.rule.advance(15_000);
   assert.deepEqual(f.captures, ["base abc"]); f.settle(true); assert.equal(f.record, f.rule.file);
+});
+
+test("an insertion inside the confirmed change is offered as a choice", () => {
+  const f = handoff("base"); f.confirm("base ac"); f.rule.file = "base abc"; f.rule.reported([]); f.rule.advance(15_000);
+  assert.deepEqual([f.holds, f.captures, f.record, f.rule.file], [1, [], "base ac", "base abc"]);
+});
+
+// Daemon core/merge/body.rs, room_overlap_preserves_the_shorter_change_in_one_piece.
+test("a chunk both sides changed takes the longer side only as one outside insertion", () => {
+  for (const [base, short, long, merges] of [
+    ["A note.", "A note", "A note. remote", false],
+    ["A note.", "A note!", "A note!. remote", false],
+    ["paragraph", "token00z paragraph", "token03z token06z paragraph", false],
+    ["", "hel", "hello wor", true],
+    ["a b", "a typed b", "a peer typed b", true],
+    ["ab cd", "ab new cd", "ab new c:d", true],
+    ["", "hello", "heLllo", false],
+    ["ab", "aβb", "XaβbY", false],
+    ["Ω🙂", "Ω猫🐾🙂", "Ω猫🐠🐾🙂", false],
+    ["Ω🙂", "Ω猫🐾🙂", "Ω猫🐾🐠🙂", true],
+  ] as const) {
+    for (const [file, record] of [[short, long], [long, short]]) {
+      assert.equal(mergeBody(base, file, record, false), merges ? long : undefined, JSON.stringify([base, file, record]));
+    }
+  }
 });
 
 test("reopening after confirmation keeps the new ancestor and reserves a fresh wait", () => {
@@ -169,8 +194,8 @@ test("properties-only confirmations cannot evict a remembered body", () => {
 
 test("otherwise contained line insertions hold when the shared alignment budget is exhausted", () => {
   for (const length of [12, 1_200]) {
-    const f = handoff("-\n".repeat(length));
-    f.confirm("-x\n".repeat(length)); f.rule.file = "-xy\n".repeat(length);
+    const f = handoff("-\n=\n".repeat(length));
+    f.confirm("-x\n=\n".repeat(length)); f.rule.file = "-xy\n=\n".repeat(length);
     f.rule.reported([]); f.rule.advance(15_000);
     assert.equal(f.rule.result, length === 12 ? "capture" : "hold");
   }
