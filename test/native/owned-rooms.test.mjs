@@ -367,3 +367,50 @@ test("a conflicting header submission ends owned membership before ordinary reco
   await f.n.jobs;
   assert.equal((await f.record()).body, "body");
 });
+
+async function settleWhileBound(f) {
+  f.type(" A");
+  await until(() => f.peer.text.toString() === "body A", "A reached B");
+  f.peer.text.insert(f.peer.text.length, " B");
+  await f.peer.flush();
+  await until(() => f.view.getViewData() === "body A B", "B reached A");
+  // The editor can already match the record before autosave puts it on disk.
+  await f.pass();
+  assert.equal(f.n.data.paths[path].hash, digest("body"));
+  await f.view.save();
+  await f.pass();
+}
+
+for (const dirty of [false, true]) test("owned link loss after agreement with " + (dirty ? "unconfirmed typing on disk" : "a settled file"), async t => {
+  const f = await vault(t);
+  await settleWhileBound(f);
+  if (dirty) {
+    f.type(" mine"); await f.view.save(); await f.pass();
+    assert.equal(f.n.data.paths[path].hash, digest("body A B"));
+  }
+  const pause = latch();
+  void f.n.enqueue(() => pause.promise);
+  try {
+    f.page.retire();
+    await f.n.onPhase({ kind: "ready", sync: { connection: "offline" } });
+    f.peer.text.insert(0, "later ");
+    await f.peer.flush();
+  } finally { pause.resolve(); }
+  await f.pass();
+  await f.n.onPhase({ kind: "ready", roomGeneration: generation });
+  const files = f.n.app.vault.getFiles();
+  assert.equal(files.length, dirty ? 2 : 1);
+  assert.equal(f.read(path), (await f.record()).body);
+  assert.ok(f.read(path).startsWith("later body A B"));
+  if (dirty) assert.equal(f.read(files.find(file => file.path !== path).path), "body A B mine");
+  else assert.equal(f.read(path), "later body A B");
+});
+
+test("an owned exit captures a file ahead of the latest agreement", async t => {
+  const f = await vault(t);
+  await settleWhileBound(f);
+  f.close(); f.put(path, "body A B outside");
+  await until(() => f.replica.allRecords[0].body === "body A B outside", "captured since last agreement");
+  assert.deepEqual(f.writes, ["body A B outside"]);
+  assert.deepEqual(f.n.app.vault.getFiles().map(file => file.path), [path]);
+});

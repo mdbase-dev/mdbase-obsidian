@@ -165,7 +165,19 @@ export class OwnedRooms {
       return true;
     }
     f.header = file.header;
-    if (!exit) return true;
+    if (!exit) {
+      // local() prefers the open editor. Only autosaved bytes can become
+      // the mirror's recovery base after an abrupt disconnect or restart.
+      if (local === r.document && f.revision !== r.revision) {
+        const disk = await this.sync.local(p, true);
+        if (disk?.hash === l.hash && this.files.get(p) === f && !f.exit) {
+          this.sync.remember(p, r, l.hash);
+          f.base = file.body;
+          f.revision = r.revision;
+        }
+      }
+      return true;
+    }
     const disk = await this.sync.local(p, true);
     if (this.files.get(p) !== f) return true;
     // A newer editable buffer must not be overwritten on the strength of an earlier save.
