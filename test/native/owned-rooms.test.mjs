@@ -56,7 +56,7 @@ async function vault(t, prepare) {
   const leaves = [{ view }];
   n.app.workspace.getLeavesOfType = () => leaves;
   n.phase = { kind: "ready", roomGeneration: generation };
-  const c = { records: a, generation, isCurrent: () => n.phase.roomGeneration === generation };
+  const c = { records: a, generation, isCurrent: () => n.phase.roomGeneration === c.generation };
   const page = new PageRooms(() => c.isCurrent() ? c : undefined, (token, peers) => n.ownedRooms?.peers.get(token)?.(structuredClone(peers)), () => n.ownedRooms?.refresh());
   const rpc = n.call.bind(n), writes = [], joins = [];
   n.call = async (method, ...args) => {
@@ -99,7 +99,7 @@ async function vault(t, prepare) {
   t.after(() => { n.stopRooms(); page.retire(); cm.destroy(); peer.close(); a.close(); b.close(); });
   const type = text => cm.dispatch({ changes: { from: cm.state.doc.length, insert: text } });
   const close = () => { leaves.length = 0; n.ownedRooms.viewsChanged(); };
-  return { ...f, n, a, b, peer, page, replica, id, view, cm, leaves, type, close, writes, joins, record: read };
+  return { ...f, n, a, b, peer, page, connection: c, replica, id, view, cm, leaves, type, close, writes, joins, record: read };
 }
 
 test("owned pane closes as a peer keeps typing; flush covers a file body never confirmed", async t => {
@@ -477,4 +477,40 @@ test("bound checkpoint confirmation records agreement without a later vault even
   assert.equal(f.n.data.paths[path].hash, digest("body"));
   f.replica.setOnline(true); await flush;
   await until(() => f.n.data.paths[path].hash === digest("body local"), "confirmation woke the bound mirror");
+});
+
+test("a fresh owned generation draws the peer cursor in the same pane after a checkpoint", async t => {
+  const f = await vault(t);
+  const y = await import("yjs");
+  let peers = [];
+  t.after(f.b.presence.subscribe(f.id, value => { peers = value; }));
+  await f.b.presence.join(f.id, { selection: null });
+  const move = async index => {
+    f.cm.focus();
+    f.cm.dispatch({ selection: { anchor: index + 1 } });
+    const head = y.relativePositionToJSON(y.createRelativePositionFromTypeIndex(f.peer.text, index));
+    f.b.presence.update(f.id, { selection: { anchor: head, head } });
+    await until(() => [...f.cm.contentDOM.querySelectorAll("[aria-hidden=true]")].some(el =>
+      f.cm.posAtDOM(el) === index), "peer caret drawn at its new position");
+    await until(() => {
+      const head = peers[0]?.state?.selection?.head;
+      const position = head && y.createAbsolutePositionFromRelativePosition(y.createRelativePositionFromJSON(head), f.peer.text.doc);
+      return position?.type === f.peer.text && position.index === index + 1;
+    }, "peer resolved the owned pane's moved selection");
+  };
+  f.peer.text.insert(0, "new ");
+  await until(() => f.cm.state.doc.toString() === "new body", "live edit received");
+  await f.view.save();
+  await f.peer.flush();
+  await f.n.reconcileAll();
+  await move(1);
+  f.page.retire();
+  await f.n.onPhase({ kind: "ready", sync: { connection: "offline" } });
+  assert.equal(f.n.ownedRooms, undefined);
+  f.connection.records = await f.replica.client();
+  t.after(() => f.connection.records.close());
+  f.connection.generation = "two";
+  await f.n.onPhase({ kind: "ready", roomGeneration: "two" });
+  await until(() => f.n.ownedRooms?.notes.isLive(f.view), "same pane rebound");
+  await move(3);
 });
