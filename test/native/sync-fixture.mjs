@@ -87,7 +87,7 @@ export function fixture(t) {
   // calls reconcileAll() directly can race that follow-up. Use pass() then.
   const pass = (...args) => new Promise((resolve, reject) => { void native.enqueue(() => native.reconcileAll(...args).then(resolve, reject)); });
   t.after(async () => {
-    for (const timer of ["settleTimer", "persistTimer", "commitTimer"]) if (native[timer]) clearTimeout(native[timer]);
+    for (const timer of ["settleTimer", "persistTimer", "commitTimer", "reconcileRetryTimer", "editorRetryTimer"]) if (native[timer]) clearTimeout(native[timer]);
     await new Promise(resolve => setTimeout(resolve, 0)); await native.jobs; // let a queued follow-up finish first
     fs.rmSync(root, { recursive: true, force: true });
   });

@@ -1979,3 +1979,85 @@ test("a collection that treats the recovery extension as a record keeps the orig
   assert.equal(f.native.data.pathFailures[p].reason, "not_a_file_path");
   assert.deepEqual([...f.remote.keys()], [p]);
 });
+
+test("open views that briefly disagree settle on retry and sync without errors", async t => {
+  const f = fixture(t);
+  f.baseline("note.md");
+  f.native.editorSettleDelaysMs = [5, 5, 5];
+  Notice.latest = null;
+  let reads = 0;
+  let secondPane = "base";
+  const view = getText => ({ view: { file: new TFile("note.md"), editor: {}, getViewData: getText } });
+  f.native.app.workspace.getLeavesOfType = () => [
+    view(() => "edited"),
+    view(() => {
+      // Catch up on the second read, mirroring Obsidian's ~10 ms sibling-pane sync.
+      if (++reads >= 2) secondPane = "edited";
+      return secondPane;
+    }),
+  ];
+  assert.equal(await f.pass(), true);
+  assert.equal(f.remote.get("note.md")?.document, "edited");
+  assert.deepEqual(f.native.view().failures, []);
+  assert.equal(f.native.data.pathFailures?.["note.md"], undefined);
+  assert.equal(Notice.latest, null);
+  assert.notEqual(f.native.statusKind, "problem");
+});
+
+test("open views that keep disagreeing skip quietly without failing or stopping sync and converge once settled", async t => {
+  const f = fixture(t);
+  f.baseline("note.md");
+  f.put("other.md", "other base"); f.putRemote("other.md", "other base", "r1", "other-id");
+  f.native.data.paths["other.md"] = { id: "other-id", kind: "record", revision: "r1", hash: digest("other base"), disk: f.native.diskIdentity("other.md") };
+  f.put("other.md", "other edited");
+  f.native.editorSettleDelaysMs = [1, 1];
+  Notice.latest = null;
+  let secondPane = "base";
+  const view = getText => ({ view: { file: new TFile("note.md"), editor: {}, getViewData: getText } });
+  f.native.app.workspace.getLeavesOfType = () => [
+    view(() => "edited"),
+    view(() => secondPane),
+  ];
+
+  // Persistent disagreement during initial scan: skip quietly, keep remote intact, sync unrelated files.
+  assert.equal(await f.pass(), false);
+  assert.equal(f.remote.get("other.md")?.document, "other edited");
+  assert.equal(f.remote.get("note.md")?.document, "base");
+  assert.deepEqual(f.native.view().failures, []);
+  assert.equal(f.native.data.pathFailures?.["note.md"], undefined);
+  assert.equal(Notice.latest, null);
+  assert.notEqual(f.native.statusKind, "problem");
+  assert.notEqual(f.native.editorRetryTimer, null);
+  f.native.clearEditorRetry();
+
+  // Disagreement appearing only on the second read (main loop) or third read (sendNotes)
+  // must also defer quietly rather than throwing out of the pass or recording a failure.
+  for (const disagreeOnCall of [2, 3]) {
+    let localCalls = 0;
+    const origLocal = f.native.local.bind(f.native);
+    f.native.local = async p => {
+      if (p === "note.md") {
+        localCalls++;
+        secondPane = localCalls === disagreeOnCall ? "base" : "edited";
+      }
+      return origLocal(p);
+    };
+    Notice.latest = null;
+    assert.equal(await f.pass(), false, `disagreement on local() call ${disagreeOnCall} should defer quietly`);
+    assert.equal(f.remote.get("note.md")?.document, "base");
+    assert.deepEqual(f.native.view().failures, []);
+    assert.equal(f.native.data.pathFailures?.["note.md"], undefined);
+    assert.equal(Notice.latest, null);
+    assert.notEqual(f.native.statusKind, "problem");
+    f.native.clearEditorRetry();
+    f.native.local = origLocal;
+  }
+
+  // Once the sibling pane catches up, the note syncs cleanly.
+  secondPane = "edited";
+  assert.equal(await f.pass(), true);
+  assert.equal(f.remote.get("note.md")?.document, "edited");
+  assert.deepEqual(f.native.view().failures, []);
+  assert.equal(f.native.editorRetryCount, 0);
+  assert.equal(Notice.latest, null);
+});
