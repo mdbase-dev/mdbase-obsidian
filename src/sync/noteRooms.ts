@@ -73,6 +73,7 @@ export interface NoteRoomSource {
   mayEdit(): boolean;
   read(target: string | { path: string }): Promise<RoomRecord>;
   join(id: string, setPresence: (presence: NotePresence) => void): Promise<RoomHandle>;
+  saved?(file: File): void;
   serialize?(work: () => Promise<void>): void;
   enter?(record: RoomRecord, view: MarkdownViewLike, room: RoomHandle): boolean;
   /** Return true when the source will close the handle after saving the outgoing pane. */
@@ -183,6 +184,7 @@ export class NoteRooms {
         changed: () => {
           if (!room.writer || !hasLiveText(room, n.bound?.text))
             queueMicrotask(() => this.live(n));
+          else if (n.bound && room.saved) this.source.saved?.(n.file);
         },
         ended: () => this.leave(n, false),
       });

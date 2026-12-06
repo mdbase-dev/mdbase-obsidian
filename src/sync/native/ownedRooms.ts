@@ -34,6 +34,7 @@ export class OwnedRooms {
     const enabled = () => !this.stopped && sync.admitting && sync.mirroring && sync.phase.roomGeneration === generation;
     const source: NoteRoomSource = {
       enabled, mayEdit: enabled,
+      saved: file => { sync.requestReconcile([file.path]); },
       serialize: work => { void sync.enqueue(work); },
       read: async target => {
         const r = await sync.call("roomRead", generation, target);

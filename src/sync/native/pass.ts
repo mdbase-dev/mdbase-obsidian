@@ -230,6 +230,9 @@ export async function reconcilePass(sync: NativeSync, defer: boolean, affected: 
     try {
     if (sync.ownedRooms && await sync.ownedRooms.reconcile(p, l, r)) continue;
     const sent = sync.data.sending?.[p];
+    // A foreign pending projection can disappear on refusal. Only our own
+    // durable send is evidence for adopting optimistic bytes as a baseline.
+    if (r?.kind === "record" && r.confirmed === false && r.hash !== sent) continue;
     if (sent !== undefined) {
       // A send cut off by quit or reload. If it landed, that remote version
       // is the baseline: compare the local file against it, not the older one.

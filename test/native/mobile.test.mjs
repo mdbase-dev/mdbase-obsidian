@@ -559,7 +559,11 @@ test("the engine page uses the SDK Worker factory and explicit selection without
   globalThis.parent = { postMessage() {} }; globalThis.isSecureContext = true;
   globalThis.Worker = class { constructor(...args) { workers.push(args); } };
   const watches = [];
-  const records = { watchChanges(onChanges, options) {
+  let pending = [], ledgerChanged;
+  const records = { ledger: {
+    getSnapshot: () => ({ pending }),
+    subscribe: callback => { ledgerChanged = callback; return () => { ledgerChanged = undefined; }; },
+  }, watchChanges(onChanges, options) {
     assert.equal(typeof onChanges, "function");
     assert.deepEqual(options, { cursor: "retained-cursor" });
     let finish;
@@ -613,11 +617,15 @@ test("the engine page uses the SDK Worker factory and explicit selection without
   assert.equal(messages.some(message => message.type === "result" && message.id === 2), false);
   watches[0].finish(); await first;
   assert.deepEqual(messages.slice(-2), [{ type: "changes", batch: { cursor: "next-cursor", reset: true, changes: [] } }, { type: "result", id: 2, ok: true, value: true }]);
+  pending = [{ mutationId: "checkpoint", records: ["note"] }]; ledgerChanged();
+  pending = []; ledgerChanged();
+  assert.deepEqual(messages.at(-1), { type: "changes", batch: { changes: [{ id: "note" }] } }, "settlement rereads just the note without moving the feed cursor");
   const second = receive({ data: { type: "call", id: 3, method: "watch", args: ["retained-cursor"] } });
   assert.equal(watches[0].stopped, 1);
   watches[1].finish(); await second;
   await receive({ data: { type: "call", id: 4, method: "unwatch" } });
   assert.equal(watches[1].stopped, 1);
+  assert.equal(ledgerChanged, undefined);
   const third = receive({ data: { type: "call", id: 5, method: "watch", args: ["retained-cursor"] } });
   watches[2].finish(); await third;
   // page.ts written(): receipt shortcut when revision matches, read-back when lifecycle rewrote the document.

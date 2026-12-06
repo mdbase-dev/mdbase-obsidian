@@ -1,7 +1,7 @@
 // The SDK host page. Runs in a loopback iframe inside Obsidian so the SDK sees a
 // native app origin (http://127.0.0.1:<vault port>). Owns the WASM replica; the plugin
 // drives it over postMessage and does all vault IO.
-import { createMdbase, uuidv7, type ChangesWatch, type MdbaseClient, type MutationSource, type Write, type WriteOptions, type RecordView, type FileView } from "@mdbase-dev/sdk";
+import { createMdbase, uuidv7, type MdbaseClient, type MutationSource, type Write, type WriteOptions, type RecordView, type FileView } from "@mdbase-dev/sdk";
 import { PageRooms } from "./pageRooms";
 import { engineManifest } from "./declaration";
 import { errorInfo, isObject, type CallMessage } from "./protocol";
@@ -125,7 +125,7 @@ const rplain = (r: Awaited<ReturnType<MdbaseClient["resources"]["get"]>>) => ({ 
 
 const downloads = new Map<string, DownloadPull>();
 const uploads = new RetryUploads<ReturnType<typeof fplain>>();
-let watch: ChangesWatch | null = null;
+let watch: (() => void) | null = null;
 
 // Every record with its exact source. Emits progress per page so large vaults
 // do not trip the parent's RPC inactivity timeout while pages are streaming.
@@ -256,11 +256,24 @@ export const methods = {
   at: (paths: string[]) => readAt(paths),
   watch: async (cursor?: string) => {
     watch?.();
-    watch = records().watchChanges((batch) =>
-      post({ type: "changes", batch: { cursor: batch.cursor, reset: batch.reset, changes: batch.changes.map((c) => ({ id: c.id, path: c.path, kind: c.kind, entity: c.entity ?? null })) } }), { cursor });
-    // The ACK is delivered only after the initial reset/replay callback. Keep
-    // startup's barrier closed until that callback has reached the parent.
-    await watch.ready;
+    const client = records();
+    const feed = client.watchChanges(batch => post({ type: "changes", batch: {
+      cursor: batch.cursor, reset: batch.reset, changes: batch.changes.map(({ id, path }) => ({ id, path })),
+    } }), { cursor });
+    // Confirmation can change only a record's state, with no change-feed
+    // entry. A retired checkpoint still needs a read even if its room closed.
+    const ledger = client.ledger;
+    let previous = ledger.getSnapshot().pending;
+    const off = ledger.subscribe(() => {
+      const pending = ledger.getSnapshot().pending;
+      const current = new Set(pending.map(w => w.mutationId));
+      const ids = new Set(previous.filter(w => !current.has(w.mutationId)).flatMap(w => w.records));
+      previous = pending;
+      if (ids.size) post({ type: "changes", batch: { changes: [...ids].map(id => ({ id })) } });
+    });
+    watch = () => { off(); feed(); };
+    // The ACK follows initial reset/replay; keep startup's barrier until then.
+    await feed.ready;
     return true;
   },
   create: async (path: string, document: string, source: MutationSource = "api") => {

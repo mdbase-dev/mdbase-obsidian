@@ -414,3 +414,67 @@ test("an owned exit captures a file ahead of the latest agreement", async t => {
   assert.deepEqual(f.writes, ["body A B outside"]);
   assert.deepEqual(f.n.app.vault.getFiles().map(file => file.path), [path]);
 });
+
+for (const restart of [false, true]) for (const refuse of [false, true]) {
+  test(`pending room checkpoint after ${restart ? "restart" : "disconnect"} is ${refuse ? "refused" : "confirmed"}`, async t => {
+    const f = await vault(t);
+    let mirror = f.n;
+    f.replica.setOnline(false);
+    f.type(" A"); await f.view.save();
+    // The local replica has accepted the conditional checkpoint. Its optimistic
+    // record survives losing the room port and restarting the mirror.
+    void mirror.ownedRooms.files.get(path).room.flush().catch(() => {});
+    await until(async () => (await f.record()).document === "body A" && !(await f.record()).confirmed, "checkpoint is pending");
+    const mutation = f.a.ledger.getSnapshot().pending[0].mutationId;
+    f.page.retire();
+    await mirror.onPhase({ kind: "ready", sync: { connection: "offline" } });
+    await mirror.jobs;
+    if (restart) {
+      await mirror.persist(); mirror.onunload(); await mirror.jobs;
+      f.leaves.length = 0;
+      const next = new mirror.constructor(mirror.app, { dir: ".plugin" }, () => {});
+      next.root = mirror.root; next.pluginDir = mirror.pluginDir;
+      next.data = await next.readData(); next.checkOwnership = mirror.checkOwnership;
+      next.call = mirror.call; next.log = () => {}; next.mirroring = true;
+      mirror = next;
+      t.after(async () => { next.onunload(); await next.jobs; });
+    }
+    await mirror.reconcileAll(); await mirror.persist();
+    assert.equal((await mirror.readData()).paths[path].hash, digest("body"), "pending bytes never entered the durable journal");
+    if (refuse) {
+      // B is on a separate replica and cannot receive A's unsent typing.
+      const other = new MemoryReplica({ confirmDelayMs: 0 });
+      other.seed({ id: f.id, path, body: "body" });
+      const b = await other.client(), room = await joinRoom(b, f.id);
+      try {
+        room.listen(events);
+        await until(() => room.status === "live", "independent peer joined");
+        room.text.insert(4, " B");
+        await room.flush();
+        const confirmed = await b.get(f.id, { include: { body: true } });
+        assert.equal(confirmed.state.state, "confirmed");
+        // Restoration rolls back A's projection and exposes B's committed entry.
+        f.replica.reject(mutation);
+        f.replica.editElsewhere(f.id, { body: confirmed.body });
+      } finally { room.close(); b.close(); }
+    }
+    f.replica.setOnline(true);
+    await until(async () => (await f.record()).confirmed, "confirmed view is available");
+    await mirror.reconcileAll(); await mirror.jobs;
+    const docs = mirror.app.vault.getFiles().map(file => f.read(file.path));
+    assert.deepEqual(docs.sort(), refuse ? ["body A", "body B"] : ["body A"]);
+    assert.equal(mirror.data.paths[path].hash, digest(refuse ? "body B" : "body A"));
+  });
+}
+
+test("bound checkpoint confirmation records agreement without a later vault event", async t => {
+  const f = await vault(t);
+  f.replica.setOnline(false);
+  f.type(" local"); await f.view.save();
+  const flush = f.n.ownedRooms.files.get(path).room.flush();
+  await until(async () => !(await f.record()).confirmed, "local optimistic receipt");
+  await f.pass();
+  assert.equal(f.n.data.paths[path].hash, digest("body"));
+  f.replica.setOnline(true); await flush;
+  await until(() => f.n.data.paths[path].hash === digest("body local"), "confirmation woke the bound mirror");
+});
