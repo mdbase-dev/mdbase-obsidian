@@ -1,0 +1,1 @@
+Fixed spurious sync errors ("couldn't sync" or "Sync stopped") when saving edits to a note that is open in more than one pane by briefly waiting for Obsidian's editor views to catch up and deferring quietly if they still disagree.

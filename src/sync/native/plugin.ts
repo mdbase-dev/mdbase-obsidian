@@ -49,6 +49,11 @@ export type LocalFile = NonNullable<Awaited<ReturnType<NativeSync["local"]>>>;
 
 /** How long starting may take before Sync offers Restart sync. */
 export const START_STALL_MS = 30_000;
+/** Structured code when open views of one note still disagree after settling. */
+export const EDITOR_BUFFERS_DISAGREE_CODE = "editor_buffers_disagree";
+export const isEditorBuffersDisagree = (e: unknown) => errorInfo(e).code === EDITOR_BUFFERS_DISAGREE_CODE;
+const EDITOR_SETTLE_DELAYS_MS = [15, 25, 40, 60];
+const MAX_EDITOR_RETRY_PASSES = 3;
 /** Read-only RPCs whose timeout cannot leave an unknown write outcome behind. */
 const READ_ONLY_METHODS = new Set<NativeMethod>(["checkReachability", "all", "get", "at", "inclusion", "resourcesAll", "filesAll", "fileGet", "downloadOpen", "downloadNext", "downloadClose", "rejectedWrites", "debug", "status"]);
 
@@ -94,6 +99,9 @@ export default class NativeSync extends Component {
   reconcileImmediate = false;
   reconcileRetryTimer: number | null = null;
   reconcileRetryDelay = 250;
+  editorRetryTimer: number | null = null;
+  editorRetryCount = 0;
+  editorSettleDelaysMs = EDITOR_SETTLE_DELAYS_MS;
   writingPaths = new Set<string>();
   layout: CollectionLayout = DEFAULT_LAYOUT;
   merge: MergePrompt | null = null;
@@ -191,7 +199,7 @@ export default class NativeSync extends Component {
   onunload() {
     this.unloaded = true; this.admitting = false; this.mirroring = false;
     const steps: (() => void)[] = [
-      () => { for (const t of [this.settleTimer, this.reconcileRetryTimer, this.stallTimer]) if (t !== null) window.clearTimeout(t); },
+      () => { for (const t of [this.settleTimer, this.reconcileRetryTimer, this.editorRetryTimer, this.stallTimer]) if (t !== null) window.clearTimeout(t); },
       () => { for (const t of [this.markerTimer, this.blockTimer]) if (t !== null) window.clearInterval(t); },
       // Memory is the truth; anything persistSoon() or durable() deferred goes to disk now.
       () => {
@@ -210,7 +218,7 @@ export default class NativeSync extends Component {
     for (const step of steps) {
       try { step(); } catch (e: unknown) { this.log(`unload step failed: ${errorInfo(e).code ?? "error"}`); }
     }
-    this.markerTimer = this.blockTimer = this.settleTimer = this.reconcileRetryTimer = this.stallTimer = this.activityTimer = null;
+    this.markerTimer = this.blockTimer = this.settleTimer = this.reconcileRetryTimer = this.editorRetryTimer = this.stallTimer = this.activityTimer = null;
     this.bridge = null; this.frame = null;
     // From here on a new host may own sync-state.json; this one must not write it.
     this.retired = true;
@@ -720,17 +728,35 @@ export default class NativeSync extends Component {
     const vp = this.vaultPath(p);
     const actual = this.host.actualPath?.(vp);
     if (actual !== undefined && actual !== vp) return undefined;
-    const f = this.app.vault.getAbstractFileByPath(vp);
     try {
-      const diskBytes = await this.host.readBytes(this.host.join(this.root, vp));
-      const unsupportedEncoding = (this.kindOf(p) !== "file" || isRecoveryFile(p)) && !validUtf8(diskBytes);
-      // Never let an editor's replacement-character decode masquerade as the
-      // original invalid disk bytes. Snapshot buffers AFTER asynchronous IO.
-      const buffers = !unsupportedEncoding && (p.endsWith(".md") || isRecoveryFile(p)) ? this.editorViews(p).map(v => v.getViewData()) : [];
-      if (new Set(buffers).size > 1) throw new Error("Open editor buffers disagree; local state retained");
-      const bytes = buffers.length ? encode(buffers[0]) : diskBytes;
-      if (!bytes) return undefined;
-      return { f: f instanceof TFile ? f : undefined, bytes, hash: await this.host.hash(bytes), unsupportedEncoding };
+      for (let attempt = 0; ; attempt++) {
+        if (attempt > 0) {
+          if (!this.accessiblePath(p)) return undefined;
+          const nextActual = this.host.actualPath?.(vp);
+          if (nextActual !== undefined && nextActual !== vp) return undefined;
+        }
+        const f = this.app.vault.getAbstractFileByPath(vp);
+        const diskBytes = await this.host.readBytes(this.host.join(this.root, vp));
+        const unsupportedEncoding = (this.kindOf(p) !== "file" || isRecoveryFile(p)) && !validUtf8(diskBytes);
+        // Never let an editor's replacement-character decode masquerade as the
+        // original invalid disk bytes. Snapshot buffers AFTER asynchronous IO.
+        const buffers = !unsupportedEncoding && (p.endsWith(".md") || isRecoveryFile(p)) ? this.editorViews(p).map(v => v.getViewData()) : [];
+        if (new Set(buffers).size > 1) {
+          // Obsidian propagates typing between sibling views of the same note
+          // asynchronously (~10 ms). Wait briefly for the views to agree before
+          // deferring the note for this pass.
+          const delay = this.editorSettleDelaysMs[attempt];
+          if (delay !== undefined && !this.unloaded) {
+            await new Promise<void>(resolve => window.setTimeout(resolve, delay));
+            if (this.unloaded) throw new Error("Mirror stopped");
+            continue;
+          }
+          throw Object.assign(new Error("Open editor buffers disagree; local state retained"), { code: EDITOR_BUFFERS_DISAGREE_CODE });
+        }
+        const bytes = buffers.length ? encode(buffers[0]) : diskBytes;
+        if (!bytes) return undefined;
+        return { f: f instanceof TFile ? f : undefined, bytes, hash: await this.host.hash(bytes), unsupportedEncoding };
+      }
     } catch (e: unknown) {
       // Disk watchers can expose the old TFile briefly after an external mv.
       if (errorInfo(e).code === "ENOENT" || errorInfo(e).code === "EISDIR") return undefined;
@@ -810,11 +836,28 @@ export default class NativeSync extends Component {
       this.settleTimer = window.setTimeout(() => { this.settleTimer = null; void this.enqueue(() => this.reconcileAll(true)); }, Math.max(1, Math.min(...deadlines) - Date.now()));
     }
   }
+  clearEditorRetry() {
+    if (this.editorRetryTimer !== null) window.clearTimeout(this.editorRetryTimer);
+    this.editorRetryTimer = null;
+  }
+  scheduleEditorRetry(paths: Iterable<string>) {
+    if (!this.admitting || !this.mirroring || this.unloaded) return;
+    if (this.editorRetryCount >= MAX_EDITOR_RETRY_PASSES) return;
+    const delay = 250 * 2 ** this.editorRetryCount;
+    this.editorRetryCount++;
+    this.clearEditorRetry();
+    const pending = [...paths];
+    this.editorRetryTimer = window.setTimeout(() => {
+      this.editorRetryTimer = null;
+      this.requestReconcile(pending);
+    }, delay);
+  }
   moveLocal(from: string, to: string, k: Synced, r: Remote) { return transfers.moveLocal(this, from, to, k, r); }
   // At most one pending pass, regardless of watcher/stream burst size. Events
   // arriving during a pass join the next pass, never the snapshot in flight.
   requestReconcile(paths?: Iterable<string>, cursor?: string, immediate = false) {
     if (!this.admitting || !this.mirroring || this.unloaded) return;
+    this.clearEditorRetry();
     if (paths === undefined) this.reconcileFull = true;
     else for (const p of paths) this.reconcilePaths.add(p);
     if (cursor !== undefined) this.reconcileCursor = cursor;
@@ -871,7 +914,7 @@ export default class NativeSync extends Component {
     return result;
   }
   reconcilePass(defer: boolean, affected: Set<string> | undefined, retryFailed: boolean): Promise<boolean | undefined> { return pass.reconcilePass(this, defer, affected, retryFailed); }
-  sendNotes(sends: { p: string; signature: string }[], remotes: Map<string, Remote>, settled: (p: string, outcome: ActivityKind | null) => void, notSynced: (p: string, signature: string, e: unknown) => Promise<ActivityKind>) { return pass.sendNotes(this, sends, remotes, settled, notSynced); }
+  sendNotes(sends: { p: string; signature: string }[], remotes: Map<string, Remote>, settled: (p: string, outcome: ActivityKind | null) => void, notSynced: (p: string, signature: string, e: unknown) => Promise<ActivityKind>, deferEditor?: (p: string) => void) { return pass.sendNotes(this, sends, remotes, settled, notSynced, deferEditor); }
   countTotals(remotes: Map<string, Remote & { size?: number }>): SyncTotals { return pass.countTotals(this, remotes); }
   reconcileDefinition(p: string, decision: ReturnType<typeof reconcileDecision>, l: LocalFile | undefined, r?: Remote): Promise<boolean> { return pass.reconcileDefinition(this, p, decision, l, r); }
   resolveDefinition(p: string, keep: "local" | "remote") { return pass.resolveDefinition(this, p, keep); }
@@ -903,6 +946,7 @@ export default class NativeSync extends Component {
   onVaultChange(f: TAbstractFile, topology = false) {
     const p = this.collectionPath(f.path);
     if (!this.admitting || !this.mirroring || !p) return;
+    this.editorRetryCount = 0;
     // Creates/deletes retain a whole-disk pass and the persisted move window.
     // Ordinary content bursts need only the union of touched paths.
     // Vault API events caused by our own pull/delete still get rechecked (a
@@ -924,7 +968,10 @@ export default class NativeSync extends Component {
     }
     const p = this.collectionPath(f.path), from = this.collectionPath(old), k = from ? this.data.paths[from] : undefined;
     if (p && from && k && f instanceof TFile && !this.data.paths[p]) {
-      const r = (await this.remoteAll()).get(from), l = await this.local(p);
+      const r = (await this.remoteAll()).get(from);
+      let l: LocalFile | undefined;
+      try { l = await this.local(p); }
+      catch (e: unknown) { if (!isEditorBuffersDisagree(e)) throw e; }
       if (r && l && r.id === k.id && r.revision === k.revision && r.kind !== "resource" && this.kindOf(p) === r.kind) {
         try {
           await this.moveLocal(from, p, k, r);
