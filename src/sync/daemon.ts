@@ -220,7 +220,8 @@ export class MdbaseCli {
         }
         const failure = value && typeof value === "object" ? (value as { error?: { code?: string; message?: string; reason?: string } }).error : undefined;
         if (failure) {
-          reject(new MdbaseError(failure.code ?? "internal", failure.message ?? t`mdbase reported a problem.`, failure.reason, !failure.message));
+          const hasCode = Boolean(failure.reason || (failure.code && failure.code !== "internal"));
+          reject(new MdbaseError(failure.code ?? "internal", failure.message || (hasCode ? "" : t`mdbase reported a problem.`), failure.reason, !failure.message && !hasCode));
           return;
         }
         if (error) {
