@@ -3267,3 +3267,40 @@ test("round 4c edits are disconnected before the Yjs guard and room are released
   assert.equal(f.note.text(), YAML + "after cutoff " + BODY);
   assert.equal(text.toString(), BODY);
 });
+
+test("a daemon link rebinds the same pane and both moved cursors resolve after a checkpoint", async t => {
+  const f = await fixture(t);
+  const { controller } = await attach(t, f);
+  t.after(() => controller.stop());
+  const other = await f.peerClient();
+  const peer = await f.join(other);
+  const y = await import("yjs");
+  let seen: Peer[] = [];
+  t.after(other.presence.subscribe(f.record.id, peers => { seen = peers; }));
+  await until(() => controller.isLiveNote(f.note.view), "first binding");
+  await other.presence.join(f.record.id, { selection: null });
+
+  const move = async (index: number) => {
+    f.note.cm.focus();
+    f.note.cm.dispatch({ selection: { anchor: YAML.length + index } });
+    const at = y.relativePositionToJSON(y.createRelativePositionFromTypeIndex(peer.text!, index + 1));
+    other.presence.update(f.record.id, { selection: { anchor: at, head: at } });
+    await until(() => {
+      const caret = peerCaret(f.note.cm, "");
+      const head = (seen[0]?.state as { selection?: { head: object } })?.selection?.head;
+      const incoming = head && y.createAbsolutePositionFromRelativePosition(y.createRelativePositionFromJSON(head), peer.text!.doc!);
+      return !!caret && f.note.cm.posAtDOM(caret) === YAML.length + index + 1 &&
+        incoming?.type === peer.text && incoming?.index === index;
+    }, "both selections resolved in the visible body");
+  };
+
+  peer.text!.insert(0, "new ");
+  await until(() => f.note.text() === YAML + "new " + BODY, "edit reached pane");
+  await peer.flush();
+  f.note.save();
+  await move(1);
+  f.session.close(); // B stays in its original room while A gets a new session.
+  assert.equal(controller.isLiveNote(f.note.view), false);
+  await until(() => controller.isLiveNote(f.note.view), "same pane rebound");
+  await move(3);
+});

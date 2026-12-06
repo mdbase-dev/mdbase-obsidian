@@ -542,26 +542,30 @@ export class SyncController {
   }
 
   isLiveNote(view: unknown): boolean {
-    return this.rooms?.isLive(view) ?? false;
+    return this.rooms?.isLive(view) || this.native?.ownedRooms?.notes.isLive(view) || false;
   }
 
   roomViewsChanged(): void {
     this.rooms?.viewsChanged();
+    this.native?.ownedRooms?.viewsChanged();
   }
 
   reportDelete(file: { path: string }): void {
     this.reporting = undefined;
     this.rooms?.viewsChanged(file);
+    this.native?.ownedRooms?.viewsChanged(file);
     if (supportsFileRooms(this.client)) this.reportFenceSoon();
   }
 
   reportRename(file?: { path: string }, oldPath?: string): void {
     this.reporting = undefined;
     if (file) this.rooms?.viewsChanged(file, oldPath);
+    this.native?.ownedRooms?.viewsChanged(file, oldPath);
     if (supportsFileRooms(this.client)) void this.reportFence();
   }
 
   afterSave(): void {
+    this.native?.ownedRooms?.refresh();
     if (!supportsFileRooms(this.client)) { this.reportFenceSoon(); return; }
     // modify can fire inside Obsidian's save. Sample after its dirty/saving
     // flags settle, even if continuous typing keeps postponing the debounce.

@@ -1,8 +1,8 @@
-/** Live rooms on a daemon-owned vault. A TFile follows an Obsidian rename and
+/** Live rooms in the vault. A TFile follows an Obsidian rename and
  * is shared by all the leaves showing that file. Only one leaf sends edits. */
 import { Compartment, StateEffect, Text } from "@codemirror/state";
 import { EditorView, ViewPlugin, type PluginValue } from "@codemirror/view";
-import { isMdbaseError, type MdbaseClient, type Peer, type PlainValue, type RecordView } from "@mdbase-dev/sdk/thin-client";
+import { isMdbaseError, type MdbaseClient, type Peer, type PlainValue } from "@mdbase-dev/sdk/thin-client";
 import { joinRoom, type RoomHandle } from "@mdbase-dev/sdk/room";
 import { roomBinding, showRoomPeers, showRoomText, type RoomPeer, type RoomSelection } from "@mdbase-dev/ui/room";
 import { bytesToHex } from "@noble/hashes/utils.js";
@@ -58,6 +58,53 @@ export function roomCursors(peers: readonly Peer[]): RoomPeer[] {
 }
 
 type File = NonNullable<MarkdownViewLike["file"]>;
+export interface RoomRecord {
+  id: string; path: string; body: string; ready: boolean;
+  document?: string; revision?: string;
+}
+export interface NotePresence {
+  join(): Promise<void>;
+  subscribe(fn: (peers: Peer[]) => void): () => void;
+  update(state: { selection: PlainValue }): void;
+  leave(): Promise<void>;
+}
+export interface NoteRoomSource {
+  enabled(): boolean;
+  mayEdit(): boolean;
+  read(target: string | { path: string }): Promise<RoomRecord>;
+  join(id: string, setPresence: (presence: NotePresence) => void): Promise<RoomHandle>;
+  saved?(file: File): void;
+  serialize?(work: () => Promise<void>): void;
+  enter?(record: RoomRecord, view: MarkdownViewLike, room: RoomHandle): boolean;
+  /** Return true when the source will close the handle after saving the outgoing pane. */
+  exit?(room: RoomHandle, view: MarkdownViewLike, doc: Text, orderly: boolean): boolean;
+}
+
+function daemonRooms(client: MdbaseClient): NoteRoomSource {
+  return {
+    enabled: () => supportsFileRooms(client),
+    mayEdit: () => client.hello.grant.role !== "viewer" && client.hello.grant.capabilities.includes("records.edit") &&
+      !client.status.incidents.some(i => i.kind === "read_only"),
+    async read(target) {
+      const record = await client.get(target, { include: { body: true } });
+      const ledger = client.ledger.getSnapshot();
+      return { id: record.id, path: record.path, body: record.body ?? "",
+        ready: record.body !== undefined && record.state.state === "confirmed" && !record.state.hold && !record.state.unresolved &&
+          ledger.restored && !ledger.pending.some(w => w.records.includes(record.id)) };
+    },
+    join(id, setPresence) {
+      if (client.hello.features.includes("presence-v1")) {
+        const api = client.presence;
+        setPresence({
+          join: () => api.join(id, { selection: null }), subscribe: fn => api.subscribe(id, fn),
+          update: state => api.update(id, state), leave: () => api.leave(id),
+        });
+      }
+      return joinRoom(client, id);
+    },
+  };
+}
+
 interface Note {
   file: File;
   view: MarkdownViewLike;
@@ -67,6 +114,7 @@ interface Note {
   handle?: RoomHandle;
   bound?: { text: RoomText; active: () => boolean; detach: () => void };
   admission?: symbol | "admitted";
+  presence?: NotePresence;
   off?: () => void;
   peers: RoomPeer[];
 }
@@ -79,8 +127,11 @@ export class NoteRooms {
   private notes = new Map<File, Note>();
   private held = new Set<string>();
 
-  constructor(private client: MdbaseClient, private fence: EditorFence, private changed: () => void,
+  private source: NoteRoomSource;
+
+  constructor(client: MdbaseClient | NoteRoomSource, private fence: EditorFence, private changed: () => void,
     private afterLeave: () => void) {
+    this.source = "enabled" in client ? client : daemonRooms(client);
     fence.boundView = file => {
       const note = this.notes.get(file);
       return note?.bound?.active() ? note.view : undefined;
@@ -94,7 +145,7 @@ export class NoteRooms {
   reported(entries: readonly FenceEntry[], admit = true): void {
     this.held = new Set(entries.map(e => e.path));
     this.viewsChanged();
-    if (!admit || !entries.length || !supportsFileRooms(this.client)) return;
+    if (!admit || !entries.length || !this.source.enabled()) return;
     const groups = this.fence.viewsByPath();
     for (const entry of entries) {
       const views = groups.get(entry.path);
@@ -106,7 +157,7 @@ export class NoteRooms {
       // Only a read needs restarting. A pending join still has a fresh ID
       // read ahead of it, and an admitted room already owns its pane.
       if (existing && typeof existing.admission !== "symbol") continue;
-      if (!this.mayEdit() || entry.dirty || !cm || view.getMode() !== "source" || this.fence.dirty(view)) {
+      if (!this.source.mayEdit() || entry.dirty || !cm || view.getMode() !== "source" || this.fence.dirty(view)) {
         if (existing) this.leave(existing);
         continue;
       }
@@ -116,15 +167,9 @@ export class NoteRooms {
     }
   }
 
-  private mayEdit(): boolean {
-    const { grant } = this.client.hello;
-    return grant.role !== "viewer" && grant.capabilities.includes("records.edit") &&
-      !this.client.status.incidents.some(i => i.kind === "read_only");
-  }
-
   private heldPath(file: File): string | null {
     const path = this.fence.toCollection(file.path);
-    return path !== null && supportsFileRooms(this.client) && this.held.has(path) ? path : null;
+    return path !== null && this.source.enabled() && this.held.has(path) ? path : null;
   }
 
   private showsNote(n: Note): boolean {
@@ -133,14 +178,15 @@ export class NoteRooms {
 
   private async join(n: Note, id: string): Promise<void> {
     try {
-      const room = await joinRoom(this.client, id);
+      const room = await this.source.join(id, presence => { n.presence = presence; });
       // Drain queued resets and ends before mounting anything in the editor.
       room.listen({
         changed: () => {
           if (!room.writer || !hasLiveText(room, n.bound?.text))
             queueMicrotask(() => this.live(n));
+          else if (n.bound && room.saved) this.source.saved?.(n.file);
         },
-        ended: () => this.leave(n),
+        ended: () => this.leave(n, false),
       });
       if (this.notes.get(n.file) !== n) { room.close(); this.afterLeave(); return; }
       n.handle = room;
@@ -152,11 +198,9 @@ export class NoteRooms {
     }
   }
 
-  private eligible(n: Note, record: RecordView): boolean {
-    const ledger = this.client.ledger.getSnapshot();
+  private eligible(n: Note, record: RoomRecord): boolean {
     const views = this.fence.viewsByPath(record.path).get(record.path);
-    if (!this.mayEdit() || record.state.state !== "confirmed" || record.state.hold || record.state.unresolved ||
-        !ledger.restored || ledger.pending.some(write => write.records.includes(record.id)) ||
+    if (!this.source.mayEdit() || !record.ready ||
         this.heldPath(n.file) !== record.path ||
         !this.showsNote(n) || n.cm.state.doc !== n.before ||
         !views?.includes(n.view) || views.some(view => this.fence.dirty(view))) return false;
@@ -172,7 +216,7 @@ export class NoteRooms {
     if (n.bound?.active()) return;
     if (n.bound) {
       n.bound.detach();
-      if (n.off) this.client.presence.update(n.id!, { selection: null });
+      if (n.off) n.presence!.update({ selection: null });
       this.changed();
     }
     if (!this.showsNote(n) || n.cm.state.doc !== n.before) { this.leave(n); return; }
@@ -182,11 +226,18 @@ export class NoteRooms {
   }
 
   // Read by path before joining, then by ID when live. Typing abandons the
-  // attempt; the daemon captures the saved file or holds concurrent changes.
-  private async read(n: Note, target: string | { path: string }): Promise<void> {
+  // attempt so the vault owner can reconcile the saved file.
+  private read(n: Note, target: string | { path: string }): void {
     const attempt = n.admission = Symbol();
+    const work = () => this.admit(n, target, attempt);
+    if (this.source.serialize) this.source.serialize(work); else void work();
+  }
+
+  private async admit(n: Note, target: string | { path: string }, attempt: symbol): Promise<void> {
+    if (n.admission !== attempt || this.notes.get(n.file) !== n) return;
+    let record: RoomRecord;
     try {
-      const record = await this.client.get(target, { include: { body: true } });
+      record = await this.source.read(target);
       if (n.admission !== attempt || this.notes.get(n.file) !== n) return;
       if (!this.eligible(n, record) || (n.handle && n.handle.status !== "live")) return this.leave(n);
       if (!n.handle) {
@@ -199,20 +250,19 @@ export class NoteRooms {
       if (n.admission === attempt) this.leave(n);
       return;
     }
-    if (this.client.hello.features.includes("presence-v1")) {
-      const presence = this.client.presence;
-      void presence.join(n.id!, { selection: null }).catch(() => {});
-      n.off = presence.subscribe(n.id!, peers => {
+    if (n.presence) {
+      void n.presence.join().catch(() => {});
+      n.off = n.presence.subscribe(peers => {
         if (!this.showsNote(n)) return this.leave(n);
         n.peers = roomCursors(peers);
         if (n.bound?.active()) n.cm.dispatch({ effects: showRoomPeers.of(n.peers) });
       });
     }
     n.admission = "admitted";
-    this.bind(n);
+    this.bind(n, record);
   }
 
-  private bind(n: Note): void {
+  private bind(n: Note, record?: RoomRecord): void {
     const text = n.handle!.text!;
     const cm = n.cm;
     let doc = cm.state.doc;
@@ -222,8 +272,9 @@ export class NoteRooms {
       return from;
     } };
     if (!roomTextFits(doc, from, text)) { this.leave(n); return; }
+    if (record && this.source.enter && !this.source.enter(record, n.view, n.handle!)) return this.leave(n, false);
     const publish = (selection: RoomSelection | null) => {
-      if (n.off && shows()) this.client.presence.update(n.id!, { selection: selection as PlainValue });
+      if (n.off && shows()) n.presence!.update({ selection: selection as PlainValue });
     };
     let current: RoomSelection | null = null;
     let stopped = false;
@@ -289,21 +340,29 @@ export class NoteRooms {
         (oldPath !== undefined && n.file.path.startsWith(oldPath + "/")));
       if (affected || path === null || !groups.get(path)?.includes(n.view) || !this.showsNote(n) ||
           (!n.bound && n.cm.state.doc !== n.before))
-        this.leave(n);
+        this.leave(n, !affected && path !== null);
     }
   }
 
-  private leave(n: Note): void {
+  end(file: File): void {
+    const n = this.notes.get(file);
+    if (n) this.leave(n, false);
+  }
+
+  private leave(n: Note, orderly = true): void {
     if (this.notes.get(n.file) !== n) return;
     this.notes.delete(n.file);
     const bound = n.bound;
     bound?.detach();
-    if (n.off) { n.off(); void this.client.presence.leave(n.id!); }
-    if (n.handle) { n.handle.close(); this.afterLeave(); }
+    if (n.off) { n.off(); void n.presence!.leave().catch(() => {}); }
+    if (n.handle) {
+      if (!this.source.exit?.(n.handle, n.view, n.before, orderly && !!bound && hasLiveText(n.handle, bound.text))) n.handle.close();
+      this.afterLeave();
+    }
     if (bound) this.changed();
   }
 
   stop(): void {
-    for (const n of this.notes.values()) this.leave(n);
+    for (const n of this.notes.values()) this.leave(n, false);
   }
 }

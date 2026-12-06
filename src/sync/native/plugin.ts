@@ -1,3 +1,4 @@
+import type { OwnedRooms } from "./ownedRooms";
 import { isRecoveryFile } from "../recoveryFile";
 import { t } from "@lingui/core/macro";
 // Native SDK host ported from the verified Obsidian SDK spike. The iframe owns the replica; all
@@ -42,7 +43,7 @@ export interface NativeView {
   bound: boolean;
 }
 export type WireItem = NativeResult<"fileGet"> | NativeResult<"replace"> | NativeResult<"resourcePut">;
-export interface Remote { id: string; path: string; kind: ItemKind; revision: string; hash?: string; document?: string; digest?: string; size?: number; confirmed?: boolean }
+export interface Remote { id: string; path: string; kind: ItemKind; revision: string; hash?: string; document?: string; digest?: string; size?: number; confirmed?: boolean; choice?: boolean }
 /** A file as read here: its bytes and their hash. */
 export type LocalFile = NonNullable<Awaited<ReturnType<NativeSync["local"]>>>;
 /** Status while another device's writes keep invalidating a full scan. Matches words.ts' busy test. */
@@ -55,7 +56,7 @@ export const isEditorBuffersDisagree = (e: unknown) => errorInfo(e).code === EDI
 const EDITOR_SETTLE_DELAYS_MS = [15, 25, 40, 60];
 const MAX_EDITOR_RETRY_PASSES = 3;
 /** Read-only RPCs whose timeout cannot leave an unknown write outcome behind. */
-const READ_ONLY_METHODS = new Set<NativeMethod>(["checkReachability", "all", "get", "at", "inclusion", "resourcesAll", "filesAll", "fileGet", "downloadOpen", "downloadNext", "downloadClose", "rejectedWrites", "debug", "status"]);
+const READ_ONLY_METHODS = new Set<NativeMethod>(["checkReachability", "roomRead", "all", "get", "at", "inclusion", "resourcesAll", "filesAll", "fileGet", "downloadOpen", "downloadNext", "downloadClose", "rejectedWrites", "debug", "status"]);
 
 export default class NativeSync extends Component {
   constructor(readonly app: App, readonly manifest: PluginManifest, readonly changed: (text: string, phase: NativePhase, view?: NativeView) => void, readonly previousCollection?: string) {
@@ -78,6 +79,7 @@ export default class NativeSync extends Component {
   // capability is memory-only, checked by the HTTP listener before serving HTML.
   private readonly frameCapability: string;
   signInUrl: string | null = null; // bearer secret, memory only; never log
+  ownedRooms?: OwnedRooms;
   mirroring = false;
   admitting = true;
   unloaded = false;
@@ -199,6 +201,7 @@ export default class NativeSync extends Component {
   onunload() {
     this.unloaded = true; this.admitting = false; this.mirroring = false;
     const steps: (() => void)[] = [
+      () => this.stopRooms(),
       () => { for (const t of [this.settleTimer, this.reconcileRetryTimer, this.editorRetryTimer, this.stallTimer]) if (t !== null) window.clearTimeout(t); },
       () => { for (const t of [this.markerTimer, this.blockTimer]) if (t !== null) window.clearInterval(t); },
       // Memory is the truth; anything persistSoon() or durable() deferred goes to disk now.
@@ -339,7 +342,7 @@ export default class NativeSync extends Component {
   }
   claim(id?: string) { return this.updateMarker(() => marker.claim(this, id)); }
   writeMarker() { return marker.writeMarker(this); }
-  pauseForOwnership(e: unknown) { marker.pauseForOwnership(this, e); }
+  pauseForOwnership(e: unknown) { this.stopRooms(); marker.pauseForOwnership(this, e); }
   /** The marker text startup found, for Set up sync here to check it is still the same. */
   blockedMarker: string | null = null;
   blockTimer: number | null = null;
@@ -424,13 +427,15 @@ export default class NativeSync extends Component {
       }
       case "phase": void this.onPhase(m.phase).catch(e => this.fail("phase", e)); break;
       case "open-url": this.openSignIn(m.url); break;
+      case "room-ready": this.ownedRooms?.refresh(); break;
+      case "room-peers": this.ownedRooms?.peers.get(m.token)?.(m.peers); break;
       case "changes": {
         const paths = new Set<string>();
         const changed = new Set(m.batch.changes.map(c => c.id));
         for (const c of m.batch.changes) if (c.path && this.validPath(c.path)) paths.add(c.path);
         // Include the old path for moves and tombstones whose path is absent.
         for (const [p, k] of Object.entries(this.data.paths)) if (changed.has(k.id)) paths.add(p);
-        this.requestReconcile(m.batch.reset ? undefined : paths, m.batch.cursor); break;
+        this.requestReconcile(m.batch.reset ? undefined : paths, m.batch.cursor); this.ownedRooms?.refresh(); break;
       }
       case "transfer":
         if (this.mirroring && Number.isFinite(m.done) && Number.isFinite(m.total) && m.total > 0) {
@@ -442,7 +447,11 @@ export default class NativeSync extends Component {
       case "progress": this.calls.get(m.id)?.reset(); break;
       case "log": this.log(this.safeText(m.text)); break;
       case "result": {
-        const c = this.calls.get(m.id); if (!c) return;
+        const c = this.calls.get(m.id);
+        if (!c) {
+          if (m.ok && isObject(m.value) && m.value.port instanceof MessagePort) m.value.port.close();
+          return;
+        }
         this.calls.delete(m.id); window.clearTimeout(c.timer);
         if (m.ok) c.resolve(m.value); else c.reject(Object.assign(new Error(m.error.message), m.error)); break;
       }
@@ -450,7 +459,24 @@ export default class NativeSync extends Component {
   }
 
   // ---- phases, sign-in and collection choice (session.ts) ------------------
-  onPhase(phase: NativePhase) { return session.onPhase(this, phase); }
+  async onPhase(phase: NativePhase) {
+    const changed = phase.roomGeneration !== this.phase.roomGeneration;
+    if (changed || phase.kind !== "ready") this.stopRooms();
+    await session.onPhase(this, phase);
+    if (changed && this.phase === phase) await this.startRooms();
+  }
+  private async startRooms() {
+    const generation = this.phase.roomGeneration;
+    if (!generation || !this.mirroring || !this.admitting || this.unloaded) return;
+    const { OwnedRooms } = await import("./ownedRooms");
+    if (generation !== this.phase.roomGeneration || !this.mirroring || !this.admitting || this.unloaded) return;
+    this.ownedRooms ??= new OwnedRooms(this, generation);
+    this.ownedRooms.refresh();
+  }
+  stopRooms() {
+    this.ownedRooms?.stop();
+    this.ownedRooms = undefined;
+  }
   select(id: string) { return session.select(this, id); }
   addCollection() { return session.addCollection(this); }
   needsMergeConfirmation(phase: NativePhase): Promise<boolean> { return session.needsMergeConfirmation(this, phase); }
@@ -489,6 +515,7 @@ export default class NativeSync extends Component {
     finally { this.startingMirror = false; }
     this.requestReconcile(undefined, undefined, true);
     await this.jobs;
+    await this.startRooms();
   }
   /**
    * `.mdbase/incoming` holds only staging copies of downloads, each removed by
@@ -723,7 +750,7 @@ export default class NativeSync extends Component {
       return false;
     }
   }
-  async local(p: string) {
+  async local(p: string, diskOnly = false) {
     if (!this.accessiblePath(p)) return undefined;
     const vp = this.vaultPath(p);
     const actual = this.host.actualPath?.(vp);
@@ -740,7 +767,7 @@ export default class NativeSync extends Component {
         const unsupportedEncoding = (this.kindOf(p) !== "file" || isRecoveryFile(p)) && !validUtf8(diskBytes);
         // Never let an editor's replacement-character decode masquerade as the
         // original invalid disk bytes. Snapshot buffers AFTER asynchronous IO.
-        const buffers = !unsupportedEncoding && (p.endsWith(".md") || isRecoveryFile(p)) ? this.editorViews(p).map(v => v.getViewData()) : [];
+        const buffers = !diskOnly && !unsupportedEncoding && (p.endsWith(".md") || isRecoveryFile(p)) ? this.editorViews(p).map(v => v.getViewData()) : [];
         if (new Set(buffers).size > 1) {
           // Obsidian propagates typing between sibling views of the same note
           // asynchronously (~10 ms). Wait briefly for the views to agree before

@@ -11,10 +11,12 @@ const result = await build({
     export * from './src/sync/native/download.ts'; export * from './src/sync/native/downloadPull.ts';
     export * from './src/sync/native/upload.ts'; export * from './src/sync/ownership.ts';
     export { classifyMarker, MARKER_STALE_MS } from './src/sync/native/marker.ts';
+    export { EditorView } from '@codemirror/view'; export { PageRooms } from './src/sync/native/pageRooms.ts';
     export { SyncController } from './src/sync/controller.ts';
     export {Notice, TFile, FileSystemAdapter} from 'obsidian';`, resolveDir: process.cwd() },
   bundle: true, platform: "node", format: "esm", write: false,
   plugins: [linguiMacros({ production: false }), { name: "mocks", setup(b) {
+    b.onResolve({ filter: /^yjs$/ }, () => ({ path: import.meta.resolve("yjs"), external: true }));
     b.onResolve({ filter: /^obsidian$|^embedded:assets$/ }, args => ({ path: args.path, namespace: "mock" }));
     b.onLoad({ filter: /.*/, namespace: "mock" }, args => ({ contents: args.path === "obsidian" ? `
       export const Platform = {isMobile: false}; export const requireApiVersion = () => true; export class Component {}
@@ -31,7 +33,7 @@ const result = await build({
     ` : 'export default {};', loader: "js" }));
   } }],
 });
-const { NativeSync, Notice, TFile, FileSystemAdapter, stageDownload, DownloadPull, BRIDGE_CHUNK_BYTES, RetryUploads, retryUpload, folderHost, SyncController, classifyMarker, MARKER_STALE_MS } = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].contents).toString("base64")}`);
+const { PageRooms, EditorView, NativeSync, Notice, TFile, FileSystemAdapter, stageDownload, DownloadPull, BRIDGE_CHUNK_BYTES, RetryUploads, retryUpload, folderHost, SyncController, classifyMarker, MARKER_STALE_MS } = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].contents).toString("base64")}`);
 export const digest = bytes => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 export function fixture(t) {
   const root = fs.mkdtempSync(path.resolve("test/native/.fixture-"));
@@ -93,4 +95,4 @@ export function fixture(t) {
   });
   return { root, native, remote, resources, put, putRemote, putResource, baseline, pass, read: p => fs.readFileSync(path.join(root, p), "utf8") };
 }
-export { NativeSync, Notice, TFile, FileSystemAdapter, stageDownload, DownloadPull, BRIDGE_CHUNK_BYTES, RetryUploads, retryUpload, folderHost, SyncController, classifyMarker, MARKER_STALE_MS };
+export { PageRooms, EditorView, NativeSync, Notice, TFile, FileSystemAdapter, stageDownload, DownloadPull, BRIDGE_CHUNK_BYTES, RetryUploads, retryUpload, folderHost, SyncController, classifyMarker, MARKER_STALE_MS };

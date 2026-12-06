@@ -2061,3 +2061,27 @@ test("open views that keep disagreeing skip quietly without failing or stopping 
   assert.equal(f.native.editorRetryCount, 0);
   assert.equal(Notice.latest, null);
 });
+
+test("the ordinary mirror remembers its own pending send before confirmation", async t => {
+  const f = fixture(t), p = "note.md";
+  f.baseline(p);
+  f.put(p, "ordinary edit");
+  const original = f.native.call.bind(f.native);
+  let sends = 0;
+  f.native.call = async (method, ...args) => {
+    if (method !== "replace") return original(method, ...args);
+    sends++;
+    assert.equal((await f.native.readData()).sending[p], digest("ordinary edit"));
+    // The store accepted the offline write; the confirmation reply was lost.
+    f.putRemote(p, "ordinary edit", "pending"); f.remote.get(p).confirmed = false;
+    throw Object.assign(new Error("receipt unavailable"), { code: "unavailable" });
+  };
+  await f.pass(); await f.pass(false, undefined, true);
+  assert.equal(f.native.data.paths[p].hash, digest("ordinary edit"));
+  assert.equal(f.native.data.sending[p], undefined);
+  f.putRemote(p, "ordinary edit", "confirmed");
+  await f.pass();
+  assert.equal(f.native.data.paths[p].revision, "confirmed");
+  assert.equal(sends, 1);
+  assert.deepEqual(f.native.app.vault.getFiles().map(file => file.path), [p]);
+});

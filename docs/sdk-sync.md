@@ -300,3 +300,9 @@ conflict-publication recovery, upload recovery, ownership transitions and fixed
 ports. The 50 MiB download test transfers actual MessagePort replies and checks
 one outstanding pull and 4 MiB maximum reply size. Verification-error and digest
 mismatch tests prove the existing vault bytes remain unchanged.
+
+### Live notes when the plugin syncs the vault
+
+Opening a saved Markdown note in Source mode or Live Preview can join its body to a live room. The status bar shows **Live note** in the bound pane. Peers see that pane’s selection. Edits in another pane of the same note reach the room when Obsidian replays them into the bound pane. Frontmatter continues to sync through the vault mirror.
+
+When the pane closes, the plugin saves the editor and asks the room to checkpoint. If the file still contains the body last shown and the checkpoint covered it, the file can take the current confirmed text, including later peer typing. A rename, deletion or open choice ends the binding. A lost connection ends the live binding. If the saved file and confirmed record agreed at that point, the note simply catches up with later peer edits. If the file held unconfirmed live typing and others kept editing, the mirror keeps a copy when the two versions diverge. The note can join again once it is clean and confirmed. If the room could not finish its checkpoint and a peer still holds the same unsaved typing, a file capture followed by the peer’s checkpoint can repeat that typing (ADR 0015 §10).

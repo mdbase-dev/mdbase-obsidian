@@ -14,7 +14,7 @@ export function checkNativeSdk(sdk) {
     ...parsed.options,
     noEmit: true,
     skipLibCheck: true,
-    paths: { "@mdbase-dev/sdk": [entry] },
+    paths: { "@mdbase-dev/sdk": [entry], "@mdbase-dev/sdk/room-port": [resolve(sdk, "dist/room-port.d.ts")] },
   });
   const diagnostics = [config.error, ...parsed.errors, ...ts.getPreEmitDiagnostics(program)].filter(Boolean);
   if (diagnostics.length) {
