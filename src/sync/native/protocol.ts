@@ -10,6 +10,8 @@ export type NativePhase = Partial<Omit<ReturnType<typeof phaseSummary>, "kind">>
   owner?: "desktop" | "obsidian" | "unknown" | "unreadable" | "copied"; takeover?: boolean;
 };
 export type PageMessage =
+  | { type: "room-ready" }
+  | { type: "room-peers"; token: string; peers: import("@mdbase-dev/sdk/thin-client").Peer[] }
   | { type: "hello"; origin: string; capability?: string; opfs: boolean; isSecureContext: boolean }
   | { type: "phase"; phase: NativePhase }
   | { type: "open-url"; url: string }

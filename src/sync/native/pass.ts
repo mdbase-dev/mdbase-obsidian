@@ -30,6 +30,7 @@ export async function reconcilePass(sync: NativeSync, defer: boolean, affected: 
   // renames, deletes, and duplicate pushes until the saved transfer finishes.
   const pendingUploads = new Set(Object.keys(sync.data.uploads ?? {}));
   let remotes = await sync.remoteAll(affected);
+  sync.ownedRooms?.checkPaths(remotes, affected);
   await sync.acknowledgeHandled(false, remotes);
   // One path's failure is recorded for the Sync tab; the pass carries on.
   const notSynced = async (p: string, signature: string, e: unknown): Promise<ActivityKind> => {
@@ -204,6 +205,7 @@ export async function reconcilePass(sync: NativeSync, defer: boolean, affected: 
     // Over the collection's size limit: neither sent nor fetched, never deleted.
     if ((r?.kind ?? sync.kindOf(p)) === "file" && collectionExcludes(p, "file", sync.inclusion, l?.bytes.length ?? r?.size)) continue;
     if (l?.unsupportedEncoding) {
+      sync.ownedRooms?.end(p);
       const key = `encoding:${p}:${l.hash}`;
       if (!sync.warnedPaths.has(key)) {
         sync.warnedPaths.add(key); sync.log(`unsupported UTF-8 record skipped: ${JSON.stringify(p)}`);
@@ -226,6 +228,7 @@ export async function reconcilePass(sync: NativeSync, defer: boolean, affected: 
     if (sync.data.pathFailures?.[p]) { delete sync.data.pathFailures[p]; await sync.persist(); }
     let outcome: ActivityKind | null = null;
     try {
+    if (sync.ownedRooms && await sync.ownedRooms.reconcile(p, l, r)) continue;
     const sent = sync.data.sending?.[p];
     if (sent !== undefined) {
       // A send cut off by quit or reload. If it landed, that remote version

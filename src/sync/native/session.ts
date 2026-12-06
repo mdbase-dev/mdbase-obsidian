@@ -267,6 +267,7 @@ export async function releaseCollection(sync: NativeSync) {
 export async function handover(sync: NativeSync) {
   if (!sync.admitting) return;
   sync.admitting = false;
+  sync.stopRooms();
   try {
     if (sync.data.collectionId && !sync.mirroring) throw new Error("Collection not ready; cannot verify drain");
     await sync.jobs;

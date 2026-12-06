@@ -42,14 +42,18 @@ export async function nativeAssetBytes() {
     ["/sdk/application/sdk.js", "dist/index.js", true],
     ["/sdk/application/worker.js", "dist/application/worker.js", false],
   ]) {
-    const result = await build({ entryPoints: [resolve(sdk, entry)], absWorkingDir: sdk, bundle, platform: "browser", format: "esm", target: "es2022", minify: true, write: false });
+    // Both iframe imports must resolve to the same client and receipt classes.
+    const input = bundle ? { stdin: {
+      contents: 'export * from "./dist/index.js"; export { serveRoomPort } from "./dist/room-port.js";', resolveDir: sdk,
+    } } : { entryPoints: [resolve(sdk, entry)] };
+    const result = await build({ ...input, absWorkingDir: sdk, bundle, platform: "browser", format: "esm", target: "es2022", minify: true, write: false });
     assets[url] = Buffer.from(result.outputFiles[0].contents);
   }
   const page = await build({
     entryPoints: ["src/sync/native/page.ts"], bundle: true, platform: "browser", format: "esm", target: "es2022", minify: true, write: false,
     define: { __MDBASE_ENVIRONMENT__: JSON.stringify(environment) },
     plugins: [{ name: "native-sdk", setup(b) {
-      b.onResolve({ filter: /^@mdbase-dev\/sdk$/ }, () => ({ path: "./sdk/application/sdk.js", external: true }));
+      b.onResolve({ filter: /^@mdbase-dev\/sdk(?:\/room-port)?$/ }, () => ({ path: "./sdk/application/sdk.js", external: true }));
     } }],
   });
   assets["/app.js"] = Buffer.from(page.outputFiles[0].contents);

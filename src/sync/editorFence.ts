@@ -33,6 +33,7 @@ export interface MarkdownViewLike {
   file: { path: string } | null;
   editor: EditorLike;
   getViewData(): string;
+  save?(): Promise<void>;
   getMode(): string;
   dirty?: unknown;
   saving?: unknown;

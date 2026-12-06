@@ -2,6 +2,7 @@
 // native app origin (http://127.0.0.1:<vault port>). Owns the WASM replica; the plugin
 // drives it over postMessage and does all vault IO.
 import { createMdbase, uuidv7, type ChangesWatch, type MdbaseClient, type MutationSource, type Write, type WriteOptions, type RecordView, type FileView } from "@mdbase-dev/sdk";
+import { PageRooms } from "./pageRooms";
 import { engineManifest } from "./declaration";
 import { errorInfo, isObject, type CallMessage } from "./protocol";
 import { encode, hash } from "./encoding";
@@ -66,12 +67,24 @@ const written = async (w: Pick<Write, "confirmed">, id: string, submitted?: { pa
   return plain(await records().get(id, { include: { document: true } }));
 };
 
+// Room ports belong to exactly one ready, online application connection.
+function roomConnection() {
+  const { phase, sync } = mdbase.getSnapshot();
+  if (phase.kind !== "ready" || sync?.connection !== "online" || !phase.connection.isCurrent()) return;
+  const client = phase.connection.records;
+  if (client.link !== "open" || !client.hello.features.includes("room-v1") || client.hello.grant.role === "viewer" ||
+      !client.hello.grant.capabilities.includes("records.edit") || client.status.incidents.some(i => i.kind === "read_only")) return;
+  return phase.connection;
+}
+const rooms = new PageRooms(roomConnection, (token, peers) => post({ type: "room-peers", token, peers }), () => post({ type: "room-ready" }));
+
 export function phaseSummary() {
   const s = mdbase.getSnapshot();
   const p = s.phase;
   const problem = "problem" in p ? p.problem : null;
   return {
     kind: p.kind,
+    roomGeneration: roomConnection()?.generation,
     collectionId: "collectionId" in p ? p.collectionId : null,
     sync: s.sync ? { state: s.sync.state, connection: s.sync.connection, pending: s.sync.pending, health: s.sync.health, live: s.sync.live, holds: s.sync.holds, conflicts: s.sync.conflicts,
       // The SDK reads a first download as catching up; the replica says which it is.
@@ -89,6 +102,7 @@ export function phaseSummary() {
 let last = "";
 mdbase.subscribe(() => {
   const summary = phaseSummary();
+  rooms.retire(summary.roomGeneration);
   const key = JSON.stringify(summary);
   if (key !== last) { last = key; post({ type: "phase", phase: summary }); }
 });
@@ -104,7 +118,7 @@ const files = () => {
   return phase.connection.files;
 };
 const fplain = (f: FileView) => ({ id: f.id, path: f.path, size: f.size, digest: f.digest, state: f.state, media: f.media, confirmed: f.confirmedSeq > 0 && f.state !== "pending_upload" && !f.hold });
-const plain = (r: RecordView) => ({ id: r.id, path: r.path, revision: r.revision, document: r.document, state: ("kind" in r.state ? r.state.kind : undefined) ?? r.state, confirmed: r.state?.state === "confirmed" && !r.state?.hold && !r.state?.unresolved });
+const plain = (r: RecordView) => ({ id: r.id, path: r.path, revision: r.revision, document: r.document, state: ("kind" in r.state ? r.state.kind : undefined) ?? r.state, ...(r.state.hold || r.state.unresolved ? { choice: true } : {}), confirmed: r.state?.state === "confirmed" && !r.state?.hold && !r.state?.unresolved });
 
 // A resource has no UUID; its path is its identity.
 const rplain = (r: Awaited<ReturnType<MdbaseClient["resources"]["get"]>>) => ({ id: r.path, path: r.path, revision: r.revision, document: r.text, confirmed: r.state === "confirmed" });
@@ -232,6 +246,9 @@ export const methods = {
     return isObject(health) && health.ok === true && health.service === "mdbase-connect";
   },
   // Every record with its exact source.
+  roomRead: rooms.read,
+  roomOpen: rooms.open,
+  roomPresence: rooms.presence,
   all: () => readAllRecords(),
   get: async (id: string) => plain(await records().get(id, { include: { document: true } })),
   // Bounded ordinary reads for an event's affected paths. Only not_found means
@@ -370,7 +387,7 @@ async function receive(e: MessageEvent<CallMessage>) {
       : method === "resourcesAll" ? await readAllResources(progress)
       : method === "at" ? await readAt((args?.[0] as string[]) ?? [], progress)
       : await Reflect.apply(fn, undefined, args ?? []);
-    post({ type: "result", id, ok: true, value }, method === "downloadNext" && isObject(value) && value.bytes instanceof Uint8Array ? [value.bytes.buffer] : []);
+    post({ type: "result", id, ok: true, value }, method === "roomOpen" && isObject(value) && value.port instanceof MessagePort ? [value.port] : method === "downloadNext" && isObject(value) && value.bytes instanceof Uint8Array ? [value.bytes.buffer] : []);
   } catch (err: unknown) {
     // Validation issues say why a write was refused ("missing required field
     // title"). They go to the plugin's Sync tab, never to the log.

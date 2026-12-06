@@ -2584,7 +2584,9 @@ for (const separator of ["\r\n", "\n"])
       const reads = f.calls("get").length;
       f.report();
       await until(() => f.calls("get").length > reads, "fresh read on reopen");
-      await delay(80);
+      // A peer can rate-limit a second discovery answer from the same member
+      // until the SDK asks again. The LF control must finish that real join.
+      if (separator === "\n") await f.live(); else await delay(80);
       assert.deepEqual(
         { peer: peer.text!.toString(), record: f.replica.allRecords[0].body, live: f.rooms.isLive(f.note.view) },
         { peer: BODY + "\nsecond paragraph", record: BODY + "\nsecond paragraph", live: separator === "\n" },
