@@ -112,7 +112,7 @@ export class SyncPane {
   private run(action: () => Promise<unknown>): void {
     this.ctx.message = "";
     void action().catch((error: unknown) => {
-      const text = error && typeof error === "object" && "code" in error ? errorText(error as { code: string; reason?: string; message: string }) : String(error);
+      const text = error && typeof error === "object" && "code" in error ? errorText(error as { code: string; reason?: string; message: string; authored?: boolean }) : String(error);
       // Shown in the workspace's message bar, which stays above the scrolling content.
       this.ctx.message = text;
       this.ctx.render();

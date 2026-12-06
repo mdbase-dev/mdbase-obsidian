@@ -12,8 +12,7 @@ import { classifyPath, CONFIG_PATH } from "./classify";
 import { collectionExcludes, type ActivityKind } from "./device";
 import { isConflict } from "./transfers";
 import type { SyncState } from "./journal";
-import type NativeSync from "./plugin";
-import type { ItemKind, Remote, SyncTotals } from "./plugin";
+import { isEditorBuffersDisagree, type default as NativeSync, type ItemKind, type Remote, type SyncTotals } from "./plugin";
 
 /** How many plain note sends run at once. The SDK confirms them in batches. */
 const SEND_CONCURRENCY = 16;
@@ -55,6 +54,11 @@ export async function reconcilePass(sync: NativeSync, defer: boolean, affected: 
   const previousMoves = sync.deferredRemoteMoves;
   sync.deferredRemoteMoves = new Map();
   const blockedSources = new Set<string>(pendingUploads), blockedTargets = new Set<string>(pendingUploads);
+  const busyEditors = new Set<string>();
+  const deferEditor = (p: string) => {
+    busyEditors.add(p);
+    sync.log(`editor views disagree; skipping ${JSON.stringify(p)} for this pass`);
+  };
   let retryMoves = false, refreshRemotes = false;
   // Join by stable identity BEFORE treating a new path as a new remote item.
   for (const [from, k] of Object.entries(sync.data.paths)) {
@@ -103,7 +107,8 @@ export async function reconcilePass(sync: NativeSync, defer: boolean, affected: 
     delete sync.data.paths[from]; await sync.persist();
     } catch (e: unknown) {
       blockedSources.add(from); blockedTargets.add(r.path);
-      await notSynced(from, signature, e);
+      if (isEditorBuffersDisagree(e)) { await sync.assertMirror(); deferEditor(from); }
+      else await notSynced(from, signature, e);
     }
   }
   if (refreshRemotes) remotes = await sync.remoteAll(affected);
@@ -119,13 +124,15 @@ export async function reconcilePass(sync: NativeSync, defer: boolean, affected: 
   for (const p of paths) {
     try { const l = await sync.local(p); if (l) locals.set(p, { hash: l.hash, unsupportedEncoding: l.unsupportedEncoding }); }
     catch (e: unknown) {
-      await sync.assertMirror(); unreadable.add(p);
+      await sync.assertMirror();
+      if (isEditorBuffersDisagree(e)) { deferEditor(p); continue; }
+      unreadable.add(p);
       (sync.data.pathFailures ??= Object.create(null) as NonNullable<SyncState["pathFailures"]>)[p] = { signature: "unreadable", code: errorInfo(e).code ?? "unreadable" };
       await sync.persist(); sync.log(`read failed: ${JSON.stringify(p)} ${errorInfo(e).code ?? ""}`);
     }
   }
   if (!affected) for (const p of Object.keys(sync.data.pathFailures ?? {})) if (!paths.has(p) && !pendingUploads.has(p)) { delete sync.data.pathFailures![p]; await sync.persist(); }
-  const missing = Object.entries(sync.data.paths).filter(([p]) => paths.has(p) && !blockedSources.has(p) && !blockedTargets.has(p) && !unreadable.has(p) && !locals.has(p)).map(([p, known]) => ({ path: p, known, remote: remotes.get(p) }));
+  const missing = Object.entries(sync.data.paths).filter(([p]) => paths.has(p) && !blockedSources.has(p) && !blockedTargets.has(p) && !unreadable.has(p) && !busyEditors.has(p) && !locals.has(p)).map(([p, known]) => ({ path: p, known, remote: remotes.get(p) }));
   const added = [...locals].filter(([p, l]) => !blockedSources.has(p) && !blockedTargets.has(p) && !l.unsupportedEncoding && !sync.data.paths[p] && !remotes.has(p)).map(([p, l]) => ({ path: p, kind: sync.kindOf(p) as ItemKind, hash: l.hash, disk: sync.diskIdentity(p) }));
   // A content event can race disk moves whose create/delete watcher has not
   // arrived yet. Topology needs the whole disk for conservative move pairing.
@@ -152,7 +159,8 @@ export async function reconcilePass(sync: NativeSync, defer: boolean, affected: 
       if (isConflict(e)) remotes = await sync.remoteAll();
       else {
         blockedSources.add(pair.from); blockedTargets.add(pair.to);
-        await notSynced(pair.to, signature, e);
+        if (isEditorBuffersDisagree(e)) { await sync.assertMirror(); deferEditor(pair.to); }
+        else await notSynced(pair.to, signature, e);
       }
     }
   }
@@ -180,10 +188,18 @@ export async function reconcilePass(sync: NativeSync, defer: boolean, affected: 
   // Settings first, then types, then the notes that use them.
   const rank = (p: string) => p === CONFIG_PATH ? 0 : sync.kindOf(p) === "resource" ? 1 : 2;
   for (const p of [...paths].sort((a, b) => rank(a) - rank(b))) {
-    if (blockedSources.has(p) || (blockedTargets.has(p) && !sync.data.paths[p]) || unreadable.has(p) || (defer && pending[p] > Date.now())) continue;
+    if (blockedSources.has(p) || (blockedTargets.has(p) && !sync.data.paths[p]) || unreadable.has(p) || busyEditors.has(p) || (defer && pending[p] > Date.now())) continue;
     await sync.checkOwnership();
     if (!sync.mirroring || sync.unloaded) throw new Error("Mirror stopped");
-    const l = await sync.local(p), r = blockedTargets.has(p) ? undefined : remotes.get(p);
+    let l: Awaited<ReturnType<NativeSync["local"]>>;
+    try { l = await sync.local(p); }
+    catch (e: unknown) {
+      if (!isEditorBuffersDisagree(e)) throw e;
+      await sync.assertMirror();
+      deferEditor(p);
+      continue;
+    }
+    const r = blockedTargets.has(p) ? undefined : remotes.get(p);
     let k = sync.data.paths[p];
     // Over the collection's size limit: neither sent nor fetched, never deleted.
     if ((r?.kind ?? sync.kindOf(p)) === "file" && collectionExcludes(p, "file", sync.inclusion, l?.bytes.length ?? r?.size)) continue;
@@ -266,10 +282,13 @@ export async function reconcilePass(sync: NativeSync, defer: boolean, affected: 
       case "forget": delete sync.data.paths[p]; await sync.persist(); break;
       case "conflict": await sync.conflict(p, l, r); break;
     }
-    } catch (e: unknown) { outcome = await notSynced(p, signature, e); }
+    } catch (e: unknown) {
+      if (isEditorBuffersDisagree(e)) { await sync.assertMirror(); deferEditor(p); continue; }
+      outcome = await notSynced(p, signature, e);
+    }
     settled(p, outcome);
   }
-  await sync.sendNotes(sends, remotes, settled, notSynced);
+  await sync.sendNotes(sends, remotes, settled, notSynced, deferEditor);
   sync.scheduleSettle();
   await sync.acknowledgeHandled();
   const failed = Object.keys(sync.data.pathFailures ?? {});
@@ -278,14 +297,16 @@ export async function reconcilePass(sync: NativeSync, defer: boolean, affected: 
   const fresh = failed.filter(p => !failedBefore.has(p)).length;
   if (fresh) new Notice(t`mdbase: ${plural(fresh, { one: "# file", other: "# files" })} couldn't sync. Open Sync to see why.`, 8000);
   if (!affected) sync.totals = sync.countTotals(remotes);
-  if (!blockedSources.size && !failed.length && !Object.keys(sync.data.pendingPaths ?? {}).length && !Object.keys(sync.data.uploads ?? {}).length) {
+  if (!blockedSources.size && !busyEditors.size && !failed.length && !Object.keys(sync.data.pendingPaths ?? {}).length && !Object.keys(sync.data.uploads ?? {}).length) {
     sync.lastSynced = Date.now();
     if (sync.activityTimer === null) sync.activityTimer = window.setTimeout(() => { sync.activityTimer = null; void sync.writeActivity(); }, 2000);
   }
   sync.passStatus(sync.phase.sync ? readyText(sync.phase.sync) : t`Synced`);
+  if (busyEditors.size) sync.scheduleEditorRetry(busyEditors);
+  else { sync.editorRetryCount = 0; sync.clearEditorRetry(); }
   // Notes refused under the old definitions get another chance now.
   if (retryMoves || (definitionsChanged && failed.length)) window.setTimeout(() => sync.requestReconcile(), 0);
-  return failed.length === 0 && blockedSources.size === 0;
+  return failed.length === 0 && blockedSources.size === 0 && busyEditors.size === 0;
 }
 /**
  * Send plain note changes, several at a time. Each send is independent: its
@@ -293,7 +314,7 @@ export async function reconcilePass(sync: NativeSync, defer: boolean, affected: 
  * conflict waits until the others have finished, then is resolved alone,
  * exactly as when sends went one by one.
  */
-export async function sendNotes(sync: NativeSync, sends: { p: string; signature: string }[], remotes: Map<string, Remote>, settled: (p: string, outcome: ActivityKind | null) => void, notSynced: (p: string, signature: string, e: unknown) => Promise<ActivityKind>) {
+export async function sendNotes(sync: NativeSync, sends: { p: string; signature: string }[], remotes: Map<string, Remote>, settled: (p: string, outcome: ActivityKind | null) => void, notSynced: (p: string, signature: string, e: unknown) => Promise<ActivityKind>, deferEditor?: (p: string) => void) {
   if (!sends.length) return;
   type Local = NonNullable<Awaited<ReturnType<NativeSync["local"]>>>;
   const conflicts: { p: string; signature: string; e: unknown; l: Local }[] = [];
@@ -310,6 +331,7 @@ export async function sendNotes(sync: NativeSync, sends: { p: string; signature:
       await sync.push(p, l, r);
     } catch (e: unknown) {
       if (l && isConflict(e)) { conflicts.push({ p, signature, e, l }); return; }
+      if (isEditorBuffersDisagree(e)) { await sync.assertMirror(); deferEditor?.(p); return; }
       settled(p, await notSynced(p, signature, e));
       return;
     }
@@ -332,7 +354,10 @@ export async function sendNotes(sync: NativeSync, sends: { p: string; signature:
       // pull-remote rule as any conflict (no blind retry).
       const fresh = (await sync.remoteAll()).get(p);
       await sync.conflict(p, await sync.local(p), fresh, errorInfo(e).mutationId! ? { mutationId: errorInfo(e).mutationId!, local: l } : undefined);
-    } catch (error: unknown) { outcome = await notSynced(p, signature, error); }
+    } catch (error: unknown) {
+      if (isEditorBuffersDisagree(error)) { await sync.assertMirror(); deferEditor?.(p); continue; }
+      outcome = await notSynced(p, signature, error);
+    }
     settled(p, outcome);
   }
 }

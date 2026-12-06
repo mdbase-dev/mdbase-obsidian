@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import { createRequire } from "node:module";
+import * as path from "node:path";
 import { test } from "node:test";
 import type { MdbaseClient } from "@mdbase-dev/sdk/thin-client";
-import { SyncController, safeFolderName, type SyncSnapshot } from "../src/sync/controller";
-import { candidateBinaries, collectionIdFrom, stateDir, vaultCollection, type CollectionStatus, type DaemonStatus } from "../src/sync/daemon";
+import { SyncController, safeFolderName, type MergedChange, type SyncSnapshot } from "../src/sync/controller";
+import { MdbaseError, candidateBinaries, collectionIdFrom, stateDir, vaultCollection, type CollectionStatus, type DaemonStatus } from "../src/sync/daemon";
 import { applyScalarEdits, type FenceEntry, EditorFence, hashText, minimalChange, scalarToUtf16 } from "../src/sync/editorFence";
 import { AWAITING_APPROVAL, HANDED_OVER, NEEDS_APPROVAL, STARTING_STALLED, errorText, failedText, modeName, signOutText, stoppedText, summarize, unlockProblemText } from "../src/sync/words";
 import { describeFailure } from "../src/sync/native/failures";
@@ -460,4 +463,129 @@ test("sign-out says when mdbase couldn't be told or local data stayed (issue 65)
   assert.match(signOutText({ server: "incomplete", local: "erased" }) ?? "", /^Signed out on this device\. mdbase couldn't be reached, so this device is still listed under your account .* Remove it under Apps/);
   assert.match(signOutText({ server: "revoked", local: "incomplete" }) ?? "", /Some sign-in data on this device couldn't be removed/);
   assert.match(errorText({ code: "conflict", reason: "sign_out_pending_writes", message: "x" }), /haven't reached mdbase yet, so you're still signed in/);
+});
+
+test("authored error messages are never masked by generic code or reason fallbacks", async () => {
+  assert.equal(
+    errorText({ code: "unavailable", message: "server down" }),
+    "mdbase can't reach the server right now. Check your connection and try again.",
+  );
+  assert.equal(
+    errorText({ code: "unavailable", message: "", authored: true }),
+    "mdbase can't reach the server right now. Check your connection and try again.",
+  );
+  assert.equal(
+    errorText({ code: "unavailable", message: "Obsidian isn't linked to mdbase right now.", authored: true }),
+    "Obsidian isn't linked to mdbase right now.",
+  );
+  assert.equal(
+    errorText({ code: "unavailable", reason: "mobile", message: "Sync needs Obsidian for desktop.", authored: true }),
+    "Sync needs Obsidian for desktop.",
+  );
+  assert.equal(
+    errorText({ code: "invalid_request", reason: "folder_not_empty", message: 'The folder "Notes" already has files. Choose another name.', authored: true }),
+    'The folder "Notes" already has files. Choose another name.',
+  );
+
+  // Verify the real MdbaseErrors rejected by SyncController actions preserve their authored messages.
+  const controller = new SyncController({
+    workspace: () => ({ getLeavesOfType: () => [] }),
+    vaultPath: () => null,
+    vaultTopLevel: () => [],
+    binaryOverride: () => "",
+    openUrl: () => {},
+    appVersion: "test",
+  }, true);
+  const change = { entry: {} as never, path: "a.md", kind: "field", field: "status", kept: "a", lost: "b", lostValue: "b" } as MergedChange;
+  for (const [promise, expected] of [
+    [controller.dismissMerged(change), "Obsidian isn't linked to mdbase right now."],
+    [controller.useOtherValue(change), "Obsidian isn't linked to mdbase right now."],
+    [controller.setUp("cloud", "Notes"), "Sync needs Obsidian for desktop."],
+    [controller.join(ID, "Notes"), "Sync needs Obsidian for desktop."],
+  ] as [Promise<unknown>, string][]) {
+    let caught: unknown;
+    try { await promise; } catch (error) { caught = error; }
+    assert.ok(caught instanceof MdbaseError);
+    assert.equal(caught.code, "unavailable");
+    assert.equal(caught.authored, true);
+    assert.equal(errorText(caught), expected);
+  }
+});
+
+test("SyncController.check surfaces ownership errors and local startup exceptions without blaming the server", async (t) => {
+  const dir = fs.mkdtempSync(path.resolve("test/.sync-check-"));
+  const originalRequire = (window as unknown as { require?: unknown }).require;
+  (window as unknown as { require?: unknown }).require = createRequire(import.meta.url);
+  const warnings: unknown[][] = [];
+  t.mock.method(console, "warn", (...args: unknown[]) => { warnings.push(args); });
+  t.after(() => {
+    (window as unknown as { require?: unknown }).require = originalRequire;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const makeController = (createNative: NonNullable<ConstructorParameters<typeof SyncController>[0]["createNative"]>) => {
+    const controller = new SyncController({
+      workspace: () => ({ getLeavesOfType: () => [] }),
+      vaultPath: () => dir,
+      vaultTopLevel: () => [],
+      binaryOverride: () => "",
+      openUrl: () => {},
+      appVersion: "test",
+      createNative,
+    }, false);
+    t.after(() => controller.stop());
+    return controller;
+  };
+
+  // 1. Unreadable .mdbase/host.json surfaces its authored waiting message.
+  fs.mkdirSync(path.join(dir, ".mdbase"), { recursive: true });
+  const markerPath = path.join(dir, ".mdbase/host.json");
+  fs.writeFileSync(markerPath, "{not valid json");
+  const unreadable = makeController(async () => assert.fail("createNative should not run"));
+  await unreadable.refresh();
+  assert.equal(unreadable.snapshot.daemon, "error");
+  assert.equal(unreadable.snapshot.error?.code, "internal");
+  assert.equal(unreadable.snapshot.error?.authored, true);
+  assert.equal(
+    summarize(unreadable.snapshot).detail,
+    "Sync can't tell whether another app is already syncing this vault, so it's waiting. Your notes here are untouched.",
+  );
+
+  // 2. owner === "wait" (unknown host in .mdbase/host.json) surfaces its authored message.
+  fs.writeFileSync(markerPath, JSON.stringify({ host: "other-app" }));
+  const waiting = makeController(async () => assert.fail("createNative should not run"));
+  await waiting.refresh();
+  assert.equal(waiting.snapshot.daemon, "error");
+  assert.equal(waiting.snapshot.error?.code, "internal");
+  assert.equal(waiting.snapshot.error?.authored, true);
+  assert.equal(
+    summarize(waiting.snapshot).detail,
+    "Another app is already syncing this vault. Turn sync off there first. Your notes here are untouched.",
+  );
+
+  // 3. Unexpected exception from createNative() surfaces a local error, never server-unreachable.
+  fs.unlinkSync(markerPath);
+  warnings.length = 0;
+  const broken = makeController(async () => { throw new Error("native sync host failed to load"); });
+  broken.start();
+  await broken.refresh();
+  assert.equal(broken.snapshot.daemon, "error");
+  assert.equal(broken.snapshot.error?.code, "internal");
+  assert.equal(broken.snapshot.error?.authored, false);
+  const brokenDetail = summarize(broken.snapshot).detail;
+  assert.equal(brokenDetail, "Native sync host failed to load.");
+  assert.doesNotMatch(brokenDetail, /can't reach the server/i);
+  assert.equal(warnings.length, 1);
+
+  // 4. Existing MdbaseError thrown during startup preserves its code, reason, and authored flag.
+  const authoredMdbase = makeController(async () => {
+    throw new MdbaseError("unavailable", "Sync needs Obsidian for desktop.", "mobile", true);
+  });
+  authoredMdbase.start();
+  await authoredMdbase.refresh();
+  assert.equal(authoredMdbase.snapshot.daemon, "error");
+  assert.equal(authoredMdbase.snapshot.error?.code, "unavailable");
+  assert.equal(authoredMdbase.snapshot.error?.reason, "mobile");
+  assert.equal(authoredMdbase.snapshot.error?.authored, true);
+  assert.equal(summarize(authoredMdbase.snapshot).detail, "Sync needs Obsidian for desktop.");
 });

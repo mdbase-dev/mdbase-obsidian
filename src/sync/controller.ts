@@ -299,10 +299,15 @@ export class SyncController {
         if (!this.mobile && vaultPath) {
           const { fs, path } = desktopModules();
           try { marker = JSON.parse(fs.readFileSync(path.join(vaultPath, ".mdbase/host.json"), "utf8")); }
-          catch (e) { if ((e as { code?: string }).code !== "ENOENT") throw Object.assign(new Error(t`Sync can't tell whether another app is already syncing this vault, so it's waiting. Your notes here are untouched.`), { authored: true }); }
+          catch (e) {
+            if ((e as { code?: string }).code !== "ENOENT") {
+              console.warn("mdbase: could not read vault ownership marker", e);
+              throw new MdbaseError("internal", t`Sync can't tell whether another app is already syncing this vault, so it's waiting. Your notes here are untouched.`, undefined, true);
+            }
+          }
         }
         const owner = folderHost(marker);
-        if (owner === "wait") throw Object.assign(new Error(t`Another app is already syncing this vault. Turn sync off there first. Your notes here are untouched.`), { authored: true });
+        if (owner === "wait") throw new MdbaseError("internal", t`Another app is already syncing this vault. Turn sync off there first. Your notes here are untouched.`, undefined, true);
         if (owner === "plugin") {
           this.closeLink();
           // A host being torn down still holds the port and the SDK's storage.
@@ -329,7 +334,9 @@ export class SyncController {
       } catch (error) {
         void this.dropNative();
         this.closeLink();
-        this.set({ direct: undefined, daemon: "error", error: new MdbaseError("unavailable", (error as Error).message, undefined, (error as { authored?: boolean }).authored === true) });
+        const e = error instanceof MdbaseError ? error : localStartupError(error);
+        if (!e.authored) console.warn("mdbase: could not start sync", error);
+        this.set({ direct: undefined, daemon: "error", error: e });
         return;
       }
     }
@@ -337,7 +344,7 @@ export class SyncController {
     try {
       status = await this.cli.status();
     } catch (error) {
-      const e = error instanceof MdbaseError ? error : new MdbaseError("internal", String(error));
+      const e = error instanceof MdbaseError ? error : new MdbaseError("internal", error instanceof Error ? error.message : String(error));
       // A busy daemon (say, taking in thousands of changes) can answer slowly; the open link still reports live.
       if (e.code === "timeout" && this.snapshotValue.link === "open") return;
       const daemon: DaemonState = e.reason === "not_installed" ? "not_installed"
@@ -800,6 +807,16 @@ async function releaseNative(native: NativeSync, waitForIo: boolean): Promise<vo
     new Promise<void>((resolve) => { timer = window.setTimeout(resolve, 5_000); }),
   ]);
   window.clearTimeout(timer);
+}
+
+function localStartupError(error: unknown): MdbaseError {
+  const authored = typeof error === "object" && error !== null && (error as { authored?: unknown }).authored === true;
+  const message = error instanceof Error
+    ? error.message
+    : typeof error === "object" && error !== null && typeof (error as { message?: unknown }).message === "string"
+      ? (error as { message: string }).message
+      : String(error);
+  return new MdbaseError("internal", message, undefined, authored);
 }
 
 function heldFile(hold: Hold): HeldFile {

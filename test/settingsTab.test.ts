@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { Notice, PluginSettingTab, SuggestModal, TFolder } from "obsidian";
 import { MdbaseSettingTab } from "../src/settingsTab";
+import { MdbaseError } from "../src/sync/daemon";
 import type { SyncSnapshot } from "../src/sync/controller";
 
 function snapshot(overrides: Partial<SyncSnapshot> = {}): SyncSnapshot {
@@ -207,6 +208,17 @@ for (const version of ["1.14.4", "1.11.4"]) {
     button(modal(f), "Stop syncing").click();
     await settle();
     assert.deepEqual(f.notices, ["mdbase can't reach the server right now. Check your connection and try again."]);
+
+    f.notices.length = 0;
+    Object.assign(f.plugin.syncController, { disconnect: async () => { throw new MdbaseError("unavailable", "Obsidian isn't linked to mdbase right now.", undefined, true); } });
+    button(f.root, "Disconnect…").click();
+    button(modal(f), "Stop syncing").click();
+    await settle();
+    assert.deepEqual(f.notices, ["Obsidian isn't linked to mdbase right now."]);
+
+    f.set({ daemon: "error", collection: null, status: null, error: new MdbaseError("internal", "native sync host failed to load") });
+    assert.match(f.root.textContent!, /Native sync host failed to load\./);
+    assert.doesNotMatch(f.root.textContent!, /can't reach the server/i);
     f.dom.window.close();
   });
 

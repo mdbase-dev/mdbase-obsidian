@@ -6,8 +6,7 @@ import { Notice, TFile } from "obsidian";
 import { isRecoveryFile, RECOVERY_EXTENSION, RECOVERY_FOLDER } from "../recoveryFile";
 import { conflictPath, reconcileDecision } from "./reconcile";
 import { chooseRejectedWrite } from "./choosers";
-import type NativeSync from "./plugin";
-import type { LocalFile, Remote } from "./plugin";
+import { isEditorBuffersDisagree, type default as NativeSync, type LocalFile, type Remote } from "./plugin";
 
 export async function preserveConflict(sync: NativeSync, p: string, l: LocalFile, mutationId?: string) {
   const key = JSON.stringify([p, l.hash]);
@@ -123,7 +122,9 @@ export async function acknowledgeHandled(sync: NativeSync, explicit = false, rem
     const p = h?.path ?? source?.path ?? Object.entries(sync.data.paths).find(([, k]) => e.records.includes(k.id))?.[0] ?? "unknown";
     if (explicit) sync.log(`rejected write: mutationId=${e.mutationId} path=${JSON.stringify(p)} problem=${e.code}`);
     const copy = h?.copy ? remotes.get(h.copy) : undefined;
-    const local = h?.copy ? await sync.local(h.copy) : undefined;
+    let local: LocalFile | undefined;
+    try { local = h?.copy ? await sync.local(h.copy) : undefined; }
+    catch (err: unknown) { if (!isEditorBuffersDisagree(err)) throw err; continue; }
     // No path/name heuristic can prove which bytes a legacy CAS refused.
     // Only our journal binds this mutation to the exact preserved bytes.
     if (!h || (!h.handled && !(copy && copy.kind === h.kind && copy.confirmed === true && copy.hash === h.hash && local?.hash === h.hash))) {
