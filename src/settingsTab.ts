@@ -124,8 +124,8 @@ export class MdbaseSettingTab extends PluginSettingTab {
     try {
       await action();
     } catch (error) {
-      const e = error as { code?: string; reason?: string; message?: string };
-      new Notice(typeof e?.code === "string" ? errorText({ code: e.code, reason: e.reason, message: e.message ?? "" }) : String(error));
+      const e = error as { code?: string; reason?: string; message?: string; authored?: boolean };
+      new Notice(typeof e?.code === "string" ? errorText({ code: e.code, reason: e.reason, message: e.message ?? "", authored: e.authored }) : String(error));
     }
     this.refresh();
   }

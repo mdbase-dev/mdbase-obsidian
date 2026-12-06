@@ -272,9 +272,10 @@ export function summarize(s: SyncSnapshot): SyncSummary {
 
 /** Human wording for an error from mdbase, by code and reason. */
 export function errorText(error: { code: string; reason?: string; message: string; authored?: boolean }): string {
-  if (!error.authored && /credential store|keychain|keyring/i.test(error.message)) return errorText({ ...error, message: "", reason: "keychain_unavailable" });
+  if (error.authored && error.message.trim()) return error.message;
+  if (/credential store|keychain|keyring/i.test(error.message)) return errorText({ ...error, message: "", reason: "keychain_unavailable" });
   // The server answers a join for a collection it doesn't know (or that isn't this kind) with not_current_*.
-  if (!error.authored && /not_current_(cloud_copy|private)/.test(error.message)) return t`mdbase couldn't find that collection in your account. Check the link and the account you're signed in to.`;
+  if (/not_current_(cloud_copy|private)/.test(error.message)) return t`mdbase couldn't find that collection in your account. Check the link and the account you're signed in to.`;
   switch (error.reason) {
     case "not_installed": return t`The mdbase app isn't installed on this computer.`;
     case "daemon_not_running": return t`The mdbase app isn't running.`;
@@ -303,7 +304,7 @@ export function errorText(error: { code: string; reason?: string; message: strin
     case "not_found": return error.reason === "not_installed" ? t`The mdbase app isn't installed on this computer.` : t`mdbase couldn't find that collection in your account.`;
     case "timeout": return t`mdbase took too long to answer. Try again.`;
     case "unavailable": return t`mdbase can't reach the server right now. Check your connection and try again.`;
-    default: return error.message ? error.authored ? error.message : sentence(error.message) : t`Something went wrong in mdbase.`;
+    default: return error.message.trim() ? sentence(error.message) : t`Something went wrong in mdbase.`;
   }
 }
 
