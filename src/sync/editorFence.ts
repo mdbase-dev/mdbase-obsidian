@@ -12,11 +12,18 @@
  * Adapted from the mdbase obsidian-runtime package's `ObsidianEditorFence`.
  */
 
+import type { MdbaseClient } from "@mdbase-dev/sdk/thin-client";
+import type { EditorView } from "@codemirror/view";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 
+export function supportsFileRooms(client: MdbaseClient | null): boolean {
+  return client?.link === "open" && ["fence", "room-v1", "room-file-v1"].every(marker => client.hello?.features.includes(marker));
+}
+
 /** The parts of Obsidian's `Editor` used. Offsets are UTF-16 code units. */
 export interface EditorLike {
+  cm?: EditorView;
   offsetToPos(offset: number): { line: number; ch: number };
   transaction(tx: { changes: { from: { line: number; ch: number }; to?: { line: number; ch: number }; text: string }[] }, origin?: string): void;
 }
@@ -125,12 +132,12 @@ const isLow = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 export class EditorFence {
   constructor(private readonly workspace: WorkspaceLike, private readonly prefix: string) {}
 
-  private toCollection(path: string): string | null {
+  toCollection(path: string): string | null {
     if (!this.prefix) return path;
     return path.startsWith(`${this.prefix}/`) ? path.slice(this.prefix.length + 1) : null;
   }
 
-  private viewsByPath(onlyPath?: string): Map<string, MarkdownViewLike[]> {
+  viewsByPath(onlyPath?: string): Map<string, MarkdownViewLike[]> {
     const out = new Map<string, MarkdownViewLike[]>();
     const recent = this.workspace.getMostRecentLeaf?.();
     const recency = (leaf: MarkdownLeafLike) => typeof leaf.activeTime === "number" && Number.isFinite(leaf.activeTime)
@@ -153,19 +160,33 @@ export class EditorFence {
    * Unsaved changes, read from Obsidian's private save state. When that state
    * doesn't look as expected, report dirty, so mdbase waits rather than writes.
    */
-  private dirty(view: MarkdownViewLike): boolean {
+  dirty(view: MarkdownViewLike): boolean {
     if (typeof view.lastSavedData !== "string") return true;
     return view.dirty !== false || view.saving !== false || view.getViewData() !== view.lastSavedData;
   }
 
   /** The views are in activation order. A source editor takes precedence over a reader. */
-  private answeringView(views: MarkdownViewLike[]): MarkdownViewLike {
+  answeringView(views: MarkdownViewLike[]): MarkdownViewLike {
     return views.find(view => view.getMode() === "source") ?? views[0];
+  }
+
+  /** A live room owns exactly one of a file's editors. */
+  boundView?: (file: NonNullable<MarkdownViewLike["file"]>) => MarkdownViewLike | undefined;
+
+  private fencedViews(path?: string): Map<string, MarkdownViewLike[]> {
+    const groups = this.viewsByPath(path);
+    if (this.boundView) {
+      for (const [key, views] of groups) {
+        const bound = this.boundView(views[0].file!);
+        if (bound && views.includes(bound)) groups.set(key, [bound]);
+      }
+    }
+    return groups;
   }
 
   /** Every open note in the collection with its dirty flag and buffer hash. */
   report(): FenceEntry[] {
-    return Array.from(this.viewsByPath(), ([path, views]) => ({
+    return Array.from(this.fencedViews(), ([path, views]) => ({
       path,
       dirty: views.some(view => this.dirty(view)),
       buffer: hashText(this.answeringView(views).getViewData()),
@@ -174,7 +195,7 @@ export class EditorFence {
 
   /** Obsidian replays an edit made through one source editor across the note's splits. */
   apply(request: FenceRequest): FenceOutcome {
-    const views = this.viewsByPath(request.path).get(request.path);
+    const views = this.fencedViews(request.path).get(request.path);
     if (!views) return { outcome: "not_open" };
     const view = this.answeringView(views);
     const before = view.getViewData();

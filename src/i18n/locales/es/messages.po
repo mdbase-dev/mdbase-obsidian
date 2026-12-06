@@ -2046,6 +2046,10 @@ msgstr "Elemento de lista"
 msgid "List items"
 msgstr "Elementos de lista"
 
+#: main.ts
+msgid "Live note"
+msgstr "Nota en directo"
+
 #: src/workspace/syncPane.ts
 msgid "Live updates"
 msgstr "Actualizaciones en directo"

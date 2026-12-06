@@ -17,7 +17,8 @@ import { folderHost } from "./ownership";
 import type NativeSync from "./native/plugin";
 import type { DirectFailure, MergePrompt, NativeView, SyncTotals } from "./native/plugin";
 import type { ActivityEntry, CollectionInclusion, DeviceFilter } from "./native/device";
-import { EditorFence, type WorkspaceLike } from "./editorFence";
+import type { NoteRooms } from "./noteRooms";
+import { EditorFence, supportsFileRooms, type WorkspaceLike } from "./editorFence";
 
 export type SyncKind = "cloud" | "private";
 export type HoldChoice = "keep_mine" | "take_theirs" | "keep_both" | "delete";
@@ -148,7 +149,10 @@ export class SyncController {
   private clientFor: string | null = null;
   private linkAttempt = 0;
   private clientStops: (() => void)[] = [];
-  private reportOpenNotes: (() => Promise<void>) | null = null;
+  private rooms?: NoteRooms;
+  private reporting?: { admit: boolean };
+  private saveReport: number | undefined;
+  private reportOpenNotes: ((admit: boolean) => Promise<void>) | null = null;
   private fenceTimer: number | null = null;
   private signInDeadline = 0;
   /** An SDK host being torn down; no new one starts until it has let go. */
@@ -420,7 +424,7 @@ export class SyncController {
       const client = await sdk.connect({
         connector,
         app: { name: "mdbase for Obsidian", version: this.host.appVersion },
-        features: ["fence"],
+        features: ["fence", "room-file-v1"],
         reconnect: { minDelayMs: 1_000, maxDelayMs: 30_000 },
       });
       if (attempt !== this.linkAttempt || this.stopped) {
@@ -429,21 +433,66 @@ export class SyncController {
       }
       const fence = new EditorFence(this.host.workspace(), prefix);
       this.client = client;
-      this.reportOpenNotes = () => client.reportFence(fence.report());
+      let connection = 0;
+      this.reportOpenNotes = async admit => {
+        const issuedOn = connection;
+        // The latest answer supplies the evidence. It also carries any
+        // admission requested by a previous report that it overtook.
+        const report = { admit: admit || this.reporting?.admit === true };
+        this.reporting = report;
+        const current = () => this.client === client && this.reporting === report && client.link === "open";
+        this.rooms?.viewsChanged();
+        const entries = fence.report();
+        try { await client.reportFence(entries); }
+        catch (error) {
+          if (this.client === client && issuedOn === connection) {
+            this.reporting = undefined;
+            this.rooms?.reported([]);
+          }
+          throw error;
+        }
+        if (!current()) return;
+        if (!supportsFileRooms(client)) { this.reporting = undefined; return; }
+        if (!this.rooms) {
+          const { NoteRooms } = await import("./noteRooms");
+          if (!current()) return;
+          const ledger = client.ledger;
+          let restored = ledger.getSnapshot().restored;
+          this.clientStops.push(ledger.subscribe(() => {
+            const ready = ledger.getSnapshot().restored;
+            if (supportsFileRooms(this.client)) this.reportFenceSoon(ready && !restored);
+            restored = ready;
+          }));
+          this.rooms = new NoteRooms(client, fence, () => {
+            for (const listener of this.listeners) listener();
+          }, () => { if (this.client === client && supportsFileRooms(client)) this.reportFenceSoon(false); });
+        }
+        this.reporting = undefined;
+        this.rooms.reported(entries, report.admit);
+      };
       client.offerFence(async (request) => {
-        if (this.client !== client || client.link !== "open") throw new Error("The editor fence is unavailable");
+        if (client.link !== "open" || this.client !== client)
+          throw new Error("The editor fence is unavailable");
         return fence.apply(request);
       });
       const onLink = (state: MdbaseClient["link"]) => {
         if (this.client !== client) return;
+        this.clearSaveReport();
+        connection++;
+        this.reporting = undefined;
+        if (!supportsFileRooms(client)) this.rooms?.reported([]);
         this.set({ link: state === "open" ? "open" : state === "reconnecting" ? "connecting" : "failed" });
         if (state === "open") void this.reportFence();
       };
       this.clientStops.push(
-        client.onStatus((live) => this.set({ live })),
+        client.onLink(onLink),
+        client.onStatus((live) => {
+          const previous = this.snapshotValue.live;
+          if (previous && live.confirmedThrough > previous.confirmedThrough && supportsFileRooms(this.client)) this.reportFenceSoon();
+          this.set({ live });
+        }),
         client.onHolds((holds) => this.set({ holds: holds.map(heldFile) })),
         client.onConflicts((entries) => void this.showMerged(client, entries)),
-        client.onLink(onLink),
       );
       onLink(client.link); // onLink only subscribes to later transitions.
       void client.listConflicts().then((entries) => this.showMerged(client, entries), () => undefined);
@@ -468,14 +517,23 @@ export class SyncController {
 
   private closeLink(): void {
     this.linkAttempt++;
-    for (const stop of this.clientStops.splice(0)) stop();
+    this.reporting = undefined;
     this.clearFenceTimer();
+    this.clearSaveReport();
     const client = this.client;
     this.client = null;
+    this.rooms?.stop();
+    this.rooms = undefined;
+    for (const stop of this.clientStops.splice(0)) stop();
     client?.close();
     this.clientFor = null;
     this.reportOpenNotes = null;
     if (this.snapshotValue.link !== "off" && this.snapshotValue.link !== "declined") this.set({ link: "off", live: null, merged: [] });
+  }
+
+  private clearSaveReport(): void {
+    window.clearTimeout(this.saveReport);
+    this.saveReport = undefined;
   }
 
   private clearFenceTimer(): void {
@@ -483,21 +541,53 @@ export class SyncController {
     this.fenceTimer = null;
   }
 
-  private async reportFence(): Promise<void> {
+  isLiveNote(view: unknown): boolean {
+    return this.rooms?.isLive(view) ?? false;
+  }
+
+  roomViewsChanged(): void {
+    this.rooms?.viewsChanged();
+  }
+
+  reportDelete(file: { path: string }): void {
+    this.reporting = undefined;
+    this.rooms?.viewsChanged(file);
+    if (supportsFileRooms(this.client)) this.reportFenceSoon();
+  }
+
+  reportRename(file?: { path: string }, oldPath?: string): void {
+    this.reporting = undefined;
+    if (file) this.rooms?.viewsChanged(file, oldPath);
+    if (supportsFileRooms(this.client)) void this.reportFence();
+  }
+
+  afterSave(): void {
+    if (!supportsFileRooms(this.client)) { this.reportFenceSoon(); return; }
+    // modify can fire inside Obsidian's save. Sample after its dirty/saving
+    // flags settle, even if continuous typing keeps postponing the debounce.
+    if (this.saveReport === undefined) this.saveReport = window.setTimeout(() => {
+      this.saveReport = undefined;
+      void this.reportFence();
+    }, 300);
+  }
+
+  private async reportFence(admit = true): Promise<void> {
     this.clearFenceTimer();
     if (this.client?.link !== "open" || !this.reportOpenNotes) return;
     try {
-      await this.reportOpenNotes();
+      await this.reportOpenNotes(admit);
     } catch (error) {
       console.warn("mdbase: could not report open notes", error);
     }
   }
 
   /** Call when open notes, or their unsaved state, may have changed. */
-  reportFenceSoon(): void {
-    if (this.client?.link !== "open") return;
+  reportFenceSoon(admit = true): void {
+    // A leave needs a fresh claim report. Only an independent change can
+    // start another join, so preserve any report already scheduled for one.
+    if (this.client?.link !== "open" || (!admit && this.fenceTimer !== null)) return;
     this.clearFenceTimer();
-    this.fenceTimer = window.setTimeout(() => void this.reportFence(), 300);
+    this.fenceTimer = window.setTimeout(() => void this.reportFence(admit), 300);
   }
 
   private readonly paths = new Map<string, string>();
