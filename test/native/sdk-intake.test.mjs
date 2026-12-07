@@ -46,11 +46,12 @@ test("a unified stable must keep its qualified RC record from the same source", 
   }
 });
 
-test("the committed legacy production SDK is installed as its receipt says", () => {
+// Holds for the committed pin on either publisher: the SDK repin moves it between them.
+test("the committed production SDK is installed as its receipt says", () => {
   const { pin, signer, members } = verifyInstalled(process.cwd());
-  assert.equal(signer.workflow, legacyWorkflow);
+  assert.deepEqual(signer, publisher(pin));
   assert.equal(pin.environment, "production");
-  assert.deepEqual(members, []);
+  assert.deepEqual(members.map(member => member.name), signer.unified ? [protocol] : []);
 });
 
 // A unified install as the repin leaves it: the vendored SDK original, its
