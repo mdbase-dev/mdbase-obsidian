@@ -47,10 +47,25 @@ the `mdbase` command-line tool that ships with the app (`mdbase --json …`) for
 setup and status. mdbase interop is pinned to `0.1.0-rc.2`.
 
 SDK updates normally arrive as automated `automation/sdk-repin` pull requests.
+Each one vendors the production original beside its receipt,
+`vendor/sdk-production-<version>.json`. `npm run check:sdk` (run by CI after
+`npm ci`) verifies the archive bytes, the locked integrity, and the installed
+SDK's name, production environment and trust against that receipt. It then
+checks the npm release and its provenance from the Connect publisher the receipt
+names:
+- `publish-sdk-npm.yml`, from `main` or `refs/tags/v<version>`, for legacy
+  originals;
+- `publish-npm.yml`, the unified publisher, only from `refs/tags/v<version>`.
+  The provenance source commit must equal the `mdbaseRelease.commit` stamped in
+  the package. A unified SDK takes `@mdbase-dev/connect-protocol` from npm at its
+  own version, and the protocol must come from the same tag run and source.
+
+`npm run check:sdk -- --offline` skips the registry and signature checks.
+
 To update by hand:
-1. Replace the tarball.
+1. Replace the tarball and its receipt.
 2. Update `package.json` and `package-lock.json`.
-3. Rerun the tests and `npm run check:mobile`.
+3. Rerun `npm run check:sdk`, the tests and `npm run check:mobile`.
 
 ## Lint checks
 
