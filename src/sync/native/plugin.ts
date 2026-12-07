@@ -999,7 +999,7 @@ export default class NativeSync extends Component {
       let l: LocalFile | undefined;
       try { l = await this.local(p); }
       catch (e: unknown) { if (!isEditorBuffersDisagree(e)) throw e; }
-      if (r && l && r.id === k.id && r.revision === k.revision && r.kind !== "resource" && this.kindOf(p) === r.kind) {
+      if (r && l && r.id === k.id && r.kind === k.kind && r.kind !== "resource" && this.kindOf(p) === r.kind) {
         try {
           await this.moveLocal(from, p, k, r);
         } catch (e) { if (!transfers.isConflict(e)) throw e; }
