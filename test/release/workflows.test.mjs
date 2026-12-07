@@ -9,7 +9,7 @@ test("release is main-only, serialized and gated by complete plugin CI", () => {
   const { jobs } = workflow("build");
   assert.equal(jobs.plugin.name, "Obsidian plugin");
   const runs = jobs.plugin.steps.map((step) => step.run).filter(Boolean);
-  for (const command of ["npm run lint", "npm test", "npm run test:release", "npm run check:mobile"]) assert.ok(runs.includes(command));
+  for (const command of ["npm run check:sdk", "npm run lint", "npm test", "npm run test:release", "npm run check:mobile"]) assert.ok(runs.includes(command));
   assert.equal(jobs.release.needs, "plugin");
   assert.equal(jobs.release.if, "github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')");
   assert.equal(jobs.release.concurrency["cancel-in-progress"], false);
@@ -25,6 +25,7 @@ test("release is main-only, serialized and gated by complete plugin CI", () => {
   assert.equal(download.if, "steps.target.outputs.ref == github.sha");
   const rebuild = jobs.release.steps.find((step) => step.name === "Rebuild and validate original tagged assets");
   assert.equal(rebuild.if, "steps.target.outputs.ref != '' && steps.target.outputs.ref != github.sha");
+  assert.match(rebuild.run, /npm ci\nnpm run check:sdk\n/);
   assert.match(rebuild.run, /npm run check:mobile/);
   assert.match(jobs.release.steps.at(-1).run, /RUNNER_TEMP\/plugin-release.mjs/);
   assert.ok(!JSON.stringify(jobs.release).includes("permission-pull-requests"));
