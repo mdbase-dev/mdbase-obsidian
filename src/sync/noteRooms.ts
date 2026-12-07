@@ -73,6 +73,7 @@ export interface NoteRoomSource {
   mayEdit(): boolean;
   read(target: string | { path: string }): Promise<RoomRecord>;
   join(id: string, setPresence: (presence: NotePresence) => void): Promise<RoomHandle>;
+  ownsFile?(file: File): boolean;
   saved?(file: File): void;
   serialize?(work: () => Promise<void>): void;
   enter?(record: RoomRecord, view: MarkdownViewLike, room: RoomHandle): boolean;
@@ -169,7 +170,7 @@ export class NoteRooms {
 
   private heldPath(file: File): string | null {
     const path = this.fence.toCollection(file.path);
-    return path !== null && this.source.enabled() && this.held.has(path) ? path : null;
+    return path !== null && this.source.enabled() && (this.held.has(path) || this.source.ownsFile?.(file)) ? path : null;
   }
 
   private showsNote(n: Note): boolean {
@@ -338,7 +339,7 @@ export class NoteRooms {
       const path = this.heldPath(n.file);
       const affected = changedFile && (n.file === changedFile || n.file.path.startsWith(changedFile.path + "/") ||
         (oldPath !== undefined && n.file.path.startsWith(oldPath + "/")));
-      if (affected || path === null || !groups.get(path)?.includes(n.view) || !this.showsNote(n) ||
+      if ((affected && !(oldPath !== undefined && this.source.ownsFile?.(n.file))) || path === null || !groups.get(path)?.includes(n.view) || !this.showsNote(n) ||
           (!n.bound && n.cm.state.doc !== n.before))
         this.leave(n, !affected && path !== null);
     }

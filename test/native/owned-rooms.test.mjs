@@ -45,7 +45,7 @@ async function vault(t, prepare) {
   const cm = new EditorView({ doc: original.document, parent: document.body });
   const view = { file: n.app.vault.getAbstractFileByPath(path), dirty: false, saving: false, lastSavedData: original.document,
     getViewData: () => cm.state.sliceDoc(), getMode: () => "source", save: async () => {
-      f.put(path, view.getViewData()); view.lastSavedData = view.getViewData();
+      f.put(view.file.path, view.getViewData()); view.lastSavedData = view.getViewData();
     }, editor: { cm,
       offsetToPos: offset => { const line = cm.state.doc.lineAt(offset); return { line: line.number - 1, ch: offset - line.from }; },
       transaction: ({ changes }) => cm.dispatch({ changes: changes.map(({ from, to, text }) => ({
@@ -183,19 +183,55 @@ for (const first of ["file", "peer"]) test("owned link loss, " + first + " confi
   } finally { hold.resolve(); }
 });
 
-for (const event of ["rename", "folder rename", "delete", "choice", "ownership loss"]) test("owned binding retires on " + event, async t => {
+for (const side of ["local", "local during reconciliation", "peer"]) test("owned live binding follows a " + side + " rename while typing", async t => {
+  const f = await vault(t), to = "renamed.md", rooms = f.n.ownedRooms;
+  const file = f.view.file, hostVault = f.n.app.vault, original = rooms.files.get(path).room;
+  const rename = hostVault.rename.bind(hostVault);
+  hostVault.rename = async (source, dest) => {
+    const old = source.path;
+    await rename(source, dest);
+    file.path = dest; // Obsidian retains the TFile in the open MarkdownView.
+    rooms.viewsChanged(); // The workspace can refresh before the vault rename listener.
+    rooms.viewsChanged(file, old);
+  };
+  f.peer.text.insert(4, " peer");
+  await f.peer.flush();
+  await until(() => f.view.getViewData() === "body peer", "new checkpoint in the pane");
+  f.type(" typing");
+  await f.view.save();
+  if (side !== "peer") {
+    await hostVault.rename(file, to);
+    if (side === "local during reconciliation") await f.pass();
+    await f.n.renameLocal(file, path);
+  } else {
+    await (await f.b.rename(await f.b.get(f.id), to)).confirmed;
+    // A vault event may have queued an old-path-only pass before the move notification.
+    await f.pass(true, new Set([path]));
+    await f.pass();
+  }
+  assert.equal(file.path, to);
+  assert.equal(rooms.files.get(to)?.room, original);
+  assert.ok(rooms.notes.isLive(f.view));
+  f.type(" more");
+  await f.view.save();
+  await until(() => f.peer.text.toString() === "body peer typing more", "typing continued in the original room");
+  await f.peer.flush(); await f.pass();
+  assert.deepEqual(f.n.app.vault.getFiles().map(f => f.path), [to]);
+  assert.deepEqual(f.replica.allRecords.map(r => [r.id, r.path, r.body]), [[f.id, to, f.read(to)]]);
+  assert.equal(f.read(to), "body peer typing more");
+  assert.deepEqual(f.joins, [f.id]);
+});
+
+for (const event of ["excluded rename", "delete", "choice", "ownership loss"]) test("owned binding retires on " + event, async t => {
   const f = await vault(t);
   if (event === "choice") {
     f.replica.hold(f.id);
     await f.pass();
   } else if (event === "ownership loss") {
     f.n.pauseForOwnership(new Error("other owner"));
-  } else if (event === "rename") {
-    f.view.file.path = "renamed.md";
+  } else if (event === "excluded rename") {
+    f.view.file.path = ".trash/note.md";
     f.n.ownedRooms.viewsChanged(f.view.file, path);
-  } else if (event === "folder rename") {
-    f.view.file.path = "moved/" + path;
-    f.n.ownedRooms.viewsChanged({ path: "moved" }, "previous");
   } else f.n.ownedRooms.viewsChanged(f.view.file);
   assert.ok(!f.n.ownedRooms?.notes.isLive(f.view));
   const wire = t.mock.method(f.a.currentSession(), "request");

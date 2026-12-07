@@ -66,6 +66,26 @@ test("a deeply nested folder rename preserves both note IDs and a later folder d
   assert.deepEqual(f.native.view().conflicts, []);
 });
 
+test("an explicit rename moves the original record at its newer revision", async t => {
+  const f = fixture(t);
+  const from = "Before.md", to = "After.md";
+  f.baseline(from);
+  f.putRemote(from, "base and peer edit", "r2");
+  const writes = observeWrites(f);
+
+  fs.renameSync(path.join(f.root, from), path.join(f.root, to));
+  await f.native.renameLocal(new TFile(to), from);
+  assert.equal(await f.pass(), true);
+
+  assert.deepEqual(writes, [["replace", "original",
+    { path: from, doc: "base and peer edit" }, { path: to, doc: "base and peer edit" }, "r2"]]);
+  assert.deepEqual([...f.remote.keys()], [to]);
+  assert.equal(f.remote.get(to).id, "original");
+  assert.equal(f.read(to), "base and peer edit");
+  assert.equal(fs.existsSync(path.join(f.root, from)), false);
+  assert.deepEqual(f.native.view().conflicts, []);
+});
+
 test("a case-only rename with an edit keeps the note ID and reconciles the new bytes", async t => {
   const f = fixture(t);
   const from = "Café notes/Résumé #1.md", to = "Café notes/RÉSUMÉ #1.md";

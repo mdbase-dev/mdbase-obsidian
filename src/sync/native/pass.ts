@@ -30,7 +30,6 @@ export async function reconcilePass(sync: NativeSync, defer: boolean, affected: 
   // renames, deletes, and duplicate pushes until the saved transfer finishes.
   const pendingUploads = new Set(Object.keys(sync.data.uploads ?? {}));
   let remotes = await sync.remoteAll(affected);
-  sync.ownedRooms?.checkPaths(remotes, affected);
   await sync.acknowledgeHandled(false, remotes);
   // One path's failure is recorded for the Sync tab; the pass carries on.
   const notSynced = async (p: string, signature: string, e: unknown): Promise<ActivityKind> => {
@@ -52,6 +51,7 @@ export async function reconcilePass(sync: NativeSync, defer: boolean, affected: 
   let definitionsChanged = false;
   // Index once, rather than allocating/scanning all remotes for every path.
   const byId = new Map([...remotes.values()].map(r => [`${r.kind}:${r.id}`, r]));
+  if (sync.ownedRooms && !sync.ownedRooms.checkPaths(remotes, byId, affected)) return sync.reconcileAll(defer, undefined, retryFailed);
   const previousMoves = sync.deferredRemoteMoves;
   sync.deferredRemoteMoves = new Map();
   const blockedSources = new Set<string>(pendingUploads), blockedTargets = new Set<string>(pendingUploads);
@@ -142,7 +142,15 @@ export async function reconcilePass(sync: NativeSync, defer: boolean, affected: 
   // other device. Pair those by inode only: skipped files are never hashed.
   const intoSkipped = missing.length && !affected ? (await sync.localPaths(true)).filter(p => !sync.data.paths[p] && !remotes.has(p)).map(p => ({ path: p, kind: classifyPath(p, sync.layout) as ItemKind, hash: "", disk: sync.diskIdentity(p) })) : [];
   // A definition's path is its identity: moving one is a delete plus a create.
-  for (const pair of localMovePairs(missing.filter(m => m.known.kind !== "resource"), [...added, ...intoSkipped].filter(a => a.kind !== "resource"))) {
+  // A pass already underway when Obsidian renamed the TFile has the same
+  // positive identity as the queued vault event, even if the peer just saved.
+  const liveMoves = missing.flatMap(m => {
+    if (!m.remote || m.remote.id !== m.known.id) return [];
+    const to = sync.ownedRooms?.pathOf(m.known.id);
+    return to && added.some(a => a.path === to) ? [{ from: m.path, to, via: "room" }] : [];
+  });
+  const guesses = localMovePairs(missing.filter(m => m.known.kind !== "resource"), [...added, ...intoSkipped].filter(a => a.kind !== "resource"));
+  for (const pair of [...liveMoves, ...guesses.filter(g => !liveMoves.some(m => m.from === g.from || m.to === g.to))]) {
     // Recheck disk state after async IO; never move a now-occupied source.
     const skippedTarget = sync.skipped(pair.to);
     const signature = `local-move:${JSON.stringify([pair.from, pair.to, locals.get(pair.to)?.hash, remotes.get(pair.from)?.revision])}`;

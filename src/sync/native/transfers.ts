@@ -286,7 +286,11 @@ export async function moveLocal(sync: NativeSync, from: string, to: string, k: S
   if (r.kind === "record" && typeof moved.document !== "string" && moved.revision.startsWith("sha256:") && moved.revision !== k.hash) {
     moved = sync.remote(await sync.call("get", moved.id), r.kind);
   }
-  if (r.kind === "record" && typeof moved.document === "string" && moved.hash !== k.hash && moved.path === to) {
+  if (sync.ownedRooms?.owns(to, r.id)) {
+    // Keep the last agreement. The live room still owns both bodies.
+    sync.data.paths[to] = k;
+    await sync.persist();
+  } else if (r.kind === "record" && typeof moved.document === "string" && moved.hash !== k.hash && moved.path === to) {
     await sync.pull(to, moved, k.hash);
   } else {
     sync.remember(to, moved, k.hash);

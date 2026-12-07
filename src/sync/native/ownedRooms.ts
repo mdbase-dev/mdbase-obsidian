@@ -34,6 +34,7 @@ export class OwnedRooms {
     const enabled = () => !this.stopped && sync.admitting && sync.mirroring && sync.phase.roomGeneration === generation;
     const source: NoteRoomSource = {
       enabled, mayEdit: enabled,
+      ownsFile: file => [...this.files.values()].some(f => f.file === file && !f.exit),
       saved: file => { sync.requestReconcile([file.path]); },
       serialize: work => { void sync.enqueue(work); },
       read: async target => {
@@ -63,10 +64,15 @@ export class OwnedRooms {
   }
 
   viewsChanged(file?: { path: string }, oldPath?: string): void {
-    this.notes.viewsChanged(file, oldPath);
     if (file) for (const [path, f] of this.files) {
-      if (f.file === file || [file.path, oldPath].some(root => root !== undefined && (path === root || path.startsWith(root + "/")))) this.end(path);
+      if (f.file !== file && ![file.path, oldPath].some(root => root !== undefined && (path === root || path.startsWith(root + "/")))) continue;
+      const to = f.file.path;
+      if (oldPath !== undefined && path !== to && !f.exit && this.sync.collectionPath(to) && this.sync.kindOf(to) === "record" && !this.files.has(to)) {
+        this.files.delete(path);
+        this.files.set(to, f);
+      } else if (oldPath === undefined || path !== to || f.exit) this.end(path);
     }
+    this.notes.viewsChanged(file, oldPath);
     this.refresh();
   }
 
@@ -114,13 +120,22 @@ export class OwnedRooms {
     return false;
   }
 
-  /** Called before move pairing or deletion can write either location. */
-  checkPaths(remotes: Map<string, Remote>, affected?: Set<string>): void {
+  pathOf(id: string): string | undefined {
+    for (const [p, f] of this.files) if (f.id === id) return p;
+  }
+
+  owns(path: string, id: string): boolean { return this.files.get(path)?.id === id; }
+
+  /** A partial listing can miss a moved record. Ask the existing full pass
+   * to locate it before treating its absence as a deletion. */
+  checkPaths(remotes: Map<string, Remote>, byId: Map<string, Remote>, affected?: Set<string>): boolean {
     for (const [p, f] of this.files) {
       if (affected && !affected.has(p)) continue;
-      const r = remotes.get(p);
-      if (!r || r.kind !== "record" || r.id !== f.id || r.choice || this.sync.skipped(p)) this.end(p);
+      const r = remotes.get(p) ?? byId.get("record:" + f.id);
+      if (!r && affected) return false;
+      if (!r || r.kind !== "record" || r.id !== f.id || r.choice || this.sync.kindOf(r.path) !== "record") this.end(p);
     }
+    return true;
   }
 
   end(p: string): void {
@@ -140,7 +155,9 @@ export class OwnedRooms {
 
   async reconcile(p: string, l: LocalFile | undefined, r: Remote | undefined): Promise<boolean> {
     const f = this.files.get(p);
-    if (!f) return false;
+    // A vault rename can arrive during an await in a pass on the old path.
+    if (!f) return !!r && this.pathOf(r.id) !== undefined;
+    if (!r && !this.sync.data.paths[p]) return true;
     if (!l || l.unsupportedEncoding || !r || r.id !== f.id || r.choice || r.document === undefined) { this.end(p); return false; }
     if (!r.confirmed || f.exit?.pending) return true;
     const local = decode(l.bytes), file = parts(local), record = parts(r.document);
