@@ -16,6 +16,8 @@ import { EditorFence, hashText, type FenceEntry, type MarkdownViewLike } from ".
 import MdbasePlugin from "../main";
 import { RoomFileRule } from "./roomFileRule";
 import { SyncController } from "../src/sync/controller";
+import { ExternalMoves } from "../src/sync/externalMoves";
+import { WatchedVault } from "./obsidianWatcher";
 
 const dom = new JSDOM("<!doctype html><body></body>", { pretendToBeVisual: true });
 const win = dom.window;
@@ -465,6 +467,37 @@ test("rename reports immediately, reconnect reclaims and readmits the note, fail
     controller.reportRename();
     await delay(20);
     assert.equal(controller.isLiveNote(f.note.view), false);
+  } finally { controller.stop(); }
+});
+
+test("a rename from another device keeps the note open in its pane and live (#360)", async t => {
+  const f = await fixture(t);
+  const { controller } = await attach(t, f);
+  try {
+    await until(() => controller.isLiveNote(f.note.view), "controller bound note");
+    await until(() => controller.openNoteId(PATH) === f.record.id, "open note's ID known");
+    const vault = new WatchedVault();
+    vault.files.set(PATH, f.file);
+    vault.panes.push(f.file);
+    const moves = new ExternalMoves({
+      adapter: vault.adapter, has: vault.has, isOpen: vault.isOpen,
+      idAt: path => controller.openNoteId(path), where: id => controller.notePath(id),
+    });
+    assert.ok(moves.install());
+    t.after(() => moves.uninstall());
+    // The desktop app applies the other device's move on disk; Obsidian's
+    // watcher reports the file added at its new path and removed at the old.
+    f.replica.renameElsewhere(f.record.id, "Sub/moved.md");
+    vault.watcher("file-created", "Folder/Sub/moved.md");
+    vault.watcher("file-removed", PATH);
+    await until(() => f.file.path === "Folder/Sub/moved.md", "the pane's file follows the move");
+    assert.deepEqual(vault.panes, [f.file], "the pane stays open");
+    assert.ok(!vault.events.includes(`delete ${PATH}`), "Obsidian never saw the note removed");
+    controller.reportRename(f.file, PATH); // main.ts reports Obsidian's rename event.
+    await until(() => controller.isLiveNote(f.note.view), "live again at the new path");
+    const peer = await f.join(await f.peerClient());
+    peer.text!.insert(0, "after ");
+    await until(() => f.note.text() === YAML + "after " + BODY, "the other device's typing reaches the pane");
   } finally { controller.stop(); }
 });
 

@@ -55,6 +55,7 @@ import { KeyedTrailingDebouncer } from "./src/trailingDebouncer";
 import { registerCommands } from "./src/commands";
 import { MdbaseSettingTab } from "./src/settingsTab";
 import { SyncController } from "./src/sync/controller";
+import { ExternalMoves, type WatchedAdapter } from "./src/sync/externalMoves";
 import { summarize } from "./src/sync/words";
 import { NoteLinks } from "./src/noteLinks";
 import { TypedLinkSuggest } from "./src/linkSuggest";
@@ -267,6 +268,7 @@ export default class MdbasePlugin extends Plugin {
     });
 
     this.registerVaultEvents();
+    this.followExternalMoves();
     this.register(this.syncController.subscribe(() => this.updateStatusBar()));
     this.register(() => this.syncController.stop());
     const reportOpenNotes = () => {
@@ -917,6 +919,19 @@ export default class MdbasePlugin extends Plugin {
     }
 
     return loaded;
+  }
+
+  /** Keep a note's panes on it when the desktop app moves its file (#360). */
+  private followExternalMoves(): void {
+    if (Platform.isMobile) return;
+    const moves = new ExternalMoves({
+      adapter: this.app.vault.adapter as unknown as WatchedAdapter,
+      has: (path) => this.app.vault.getAbstractFileByPath(path) instanceof TFile,
+      isOpen: (path) => this.app.workspace.getLeavesOfType("markdown").some((leaf) => (leaf.view as { file?: TFile | null }).file?.path === path),
+      idAt: (path) => this.syncController.openNoteId(path),
+      where: (id) => this.syncController.notePath(id),
+    });
+    if (moves.install()) this.register(() => moves.uninstall());
   }
 
   private registerVaultEvents(): void {

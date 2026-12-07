@@ -541,6 +541,23 @@ export class SyncController {
     this.fenceTimer = null;
   }
 
+  /** The record ID of a note open at this vault path, when the desktop app holds it. */
+  openNoteId(path: string): string | undefined {
+    return this.client?.link === "open" ? this.rooms?.noteId(path) : undefined;
+  }
+
+  /** Where the desktop app has this note in the vault now. null: deleted, or
+   * outside this vault's collection. undefined: unknown for now. */
+  async notePath(id: string): Promise<string | null | undefined> {
+    const client = this.client;
+    if (!client || client.link !== "open") return undefined;
+    const record = await client.find(id);
+    if (this.client !== client) return undefined;
+    if (!record) return null;
+    const { prefix } = this.snapshotValue;
+    return prefix ? `${prefix}/${record.path}` : record.path;
+  }
+
   isLiveNote(view: unknown): boolean {
     return this.rooms?.isLive(view) || this.native?.ownedRooms?.notes.isLive(view) || false;
   }
