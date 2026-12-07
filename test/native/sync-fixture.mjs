@@ -25,7 +25,8 @@ const result = await build({
           createDiv: ({ text }) => { this.original = text; },
           createEl: (_tag, { text }) => (this.action = { text }),
         };
-        constructor() { Notice.latest = this; }
+        static messages = [];
+        constructor(message) { Notice.messages.push(message); Notice.latest = this; }
       } export class SuggestModal {} export class App {}
       export function parseYaml(text) { return JSON.parse(text); } // fixtures write JSON, which is YAML
       export class TAbstractFile {} export class TFile extends TAbstractFile { constructor(path) { super(); this.path = path; } }

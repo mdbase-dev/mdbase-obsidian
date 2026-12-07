@@ -2659,6 +2659,14 @@ msgstr "아직 검사하지 않음"
 msgid "not declared"
 msgstr "선언되지 않음"
 
+#: src/workspace/syncPane.ts
+msgid "Not deleted: changed on another device"
+msgstr "다른 기기에서 변경되어 삭제하지 않았습니다"
+
+#: src/sync/native/pass.ts
+msgid "Not deleted: changed on another device ({p})"
+msgstr "다른 기기에서 변경되어 삭제하지 않았습니다 ({p})"
+
 #: src/typeContracts.ts
 #: src/workspace/types/contractEditor.ts
 msgid "Not exposed"

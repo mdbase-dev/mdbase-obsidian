@@ -46,6 +46,7 @@ function activityLabels(): Record<ActivityKind, [string, string]> {
   uploaded: ["upload", t`Sent`],
   downloaded: ["download", t`Received`],
   deleted_here: ["trash-2", t`Deleted here (removed on another device)`],
+  kept: ["undo-2", t`Not deleted: changed on another device`],
   deleted_remote: ["trash-2", t`Deleted everywhere`],
   moved: ["folder-input", t`Moved`],
   conflict: ["copy", t`Both versions kept`],
@@ -58,7 +59,7 @@ function activityFilters(): [ActivityFilter, string, ActivityKind[]][] {
   ["all", t`All`, []],
   ["sent", t`Sent`, ["uploaded"]],
   ["received", t`Received`, ["downloaded"]],
-  ["deleted", t`Deleted and moved`, ["deleted_here", "deleted_remote", "moved"]],
+  ["deleted", t`Deleted and moved`, ["deleted_here", "deleted_remote", "kept", "moved"]],
   ["problems", t`Problems`, ["conflict", "not_synced"]],
   ];
 }

@@ -2085,3 +2085,78 @@ test("the ordinary mirror remembers its own pending send before confirmation", a
   assert.equal(sends, 1);
   assert.deepEqual(f.native.app.vault.getFiles().map(file => file.path), [p]);
 });
+
+for (const timing of ["before listing", "during delete"]) {
+  test("kept delete reports a newer note once: " + timing, async t => {
+    const f = fixture(t), p = "note.md"; f.baseline(p);
+    fs.unlinkSync(path.join(f.root, p));
+    const call = f.native.call;
+    let removes = 0;
+    f.native.call = async (method, ...args) => {
+      if (method !== "remove") return call(method, ...args);
+      removes++;
+      f.putRemote(p, "newer", "r2");
+      throw Object.assign(new Error("CAS"), { code: "conflict", reason: "revision" });
+    };
+    if (timing === "before listing") f.putRemote(p, "newer", "r2");
+    const start = Notice.messages.length;
+    await f.pass(); await f.pass();
+    assert.equal(removes, timing === "before listing" ? 0 : 1);
+    assert.equal(f.read(p), "newer");
+    assert.deepEqual(f.native.activity.map(x => [x.path, x.kind]), [[p, "kept"]]);
+    assert.deepEqual(Notice.messages.slice(start), ["Not deleted: changed on another device (note.md)"]);
+  });
+}
+
+test("kept delete excludes first arrivals, replacements and uncontested deletes", async t => {
+  const f = fixture(t), p = "note.md", start = Notice.messages.length;
+  f.putRemote(p, "first"); await f.pass();
+  assert.equal(f.native.activity[0].kind, "downloaded");
+  fs.unlinkSync(path.join(f.root, p));
+  f.putRemote(p, "replacement", "r2", "other"); await f.pass();
+  assert.equal(f.read(p), "replacement");
+  assert.equal(f.native.activity[0].kind, "downloaded");
+  fs.unlinkSync(path.join(f.root, p)); await f.pass();
+  assert.equal(f.remote.has(p), false);
+  assert.equal(f.native.activity[0].kind, "deleted_remote");
+  assert.deepEqual(Notice.messages.slice(start), []);
+});
+
+test("kept delete leaves refused definition deletes as definition conflicts", async t => {
+  const f = fixture(t), p = "_types/book.md";
+  f.putResource(p, "base"); await f.pass();
+  fs.unlinkSync(path.join(f.root, p));
+  const call = f.native.call;
+  f.native.call = async (method, ...args) => {
+    if (method === "resourceDelete") f.putResource(p, "newer");
+    return call(method, ...args);
+  };
+  const start = Notice.messages.length;
+  await f.pass();
+  assert.equal(f.native.data.pathFailures[p].reason, "definition_conflict");
+  assert.equal(f.native.activity[0].kind, "not_synced");
+  assert.ok(!Notice.messages.slice(start).some(m => String(m).includes("Not deleted")));
+});
+
+test("kept delete restores a changed attachment and names it in one notice", async t => {
+  const f = fixture(t), p = "scan.pdf", start = Notice.messages.length;
+  const call = f.native.call;
+  let bytes = Buffer.from("first"), done;
+  f.native.call = async (method, ...args) => {
+    if (method === "filesAll") return [{ path: p, id: "scan", digest: digest(bytes), size: bytes.length, confirmed: true }];
+    if (method === "downloadOpen") { done = false; return "scan"; }
+    if (method === "downloadNext") {
+      if (done) return { done: true };
+      done = true; return { done: false, bytes };
+    }
+    if (method === "downloadClose") return true;
+    return call(method, ...args);
+  };
+  await f.pass();
+  assert.equal(f.native.activity[0].kind, "downloaded");
+  fs.unlinkSync(path.join(f.root, p)); bytes = Buffer.from("changed");
+  await f.pass(); await f.pass();
+  assert.equal(f.read(p), "changed");
+  assert.deepEqual(f.native.activity.map(x => x.kind), ["kept", "downloaded"]);
+  assert.deepEqual(Notice.messages.slice(start), ["Not deleted: changed on another device (scan.pdf)"]);
+});

@@ -2659,6 +2659,14 @@ msgstr "Ещё не проверено"
 msgid "not declared"
 msgstr "не указано"
 
+#: src/workspace/syncPane.ts
+msgid "Not deleted: changed on another device"
+msgstr "Не удалено: файл изменён на другом устройстве"
+
+#: src/sync/native/pass.ts
+msgid "Not deleted: changed on another device ({p})"
+msgstr "Не удалено: файл изменён на другом устройстве ({p})"
+
 #: src/typeContracts.ts
 #: src/workspace/types/contractEditor.ts
 msgid "Not exposed"

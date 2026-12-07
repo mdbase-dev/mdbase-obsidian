@@ -2659,6 +2659,14 @@ msgstr "Aún no comprobado"
 msgid "not declared"
 msgstr "no declarado"
 
+#: src/workspace/syncPane.ts
+msgid "Not deleted: changed on another device"
+msgstr "No se ha eliminado: se modificó en otro dispositivo"
+
+#: src/sync/native/pass.ts
+msgid "Not deleted: changed on another device ({p})"
+msgstr "No se ha eliminado: se modificó en otro dispositivo ({p})"
+
 #: src/typeContracts.ts
 #: src/workspace/types/contractEditor.ts
 msgid "Not exposed"
