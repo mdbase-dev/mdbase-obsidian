@@ -1,0 +1,1 @@
+In a vault the desktop app syncs, a note that another computer renames or moves now stays open in its pane at its new name, so typing carries on in that note. Before, the pane closed and the next keys went into whichever note Obsidian showed instead.

@@ -127,6 +127,9 @@ function hasLiveText(room: RoomHandle, text: RoomText | undefined): boolean {
 export class NoteRooms {
   private notes = new Map<File, Note>();
   private held = new Set<string>();
+  /** The record each open file was admitted as. Kept after its room ends, so
+   * its pane can follow the desktop app's move of the file (externalMoves.ts). */
+  private ids = new Map<File, string>();
 
   private source: NoteRoomSource;
 
@@ -143,8 +146,16 @@ export class NoteRooms {
     return [...this.notes.values()].some(n => n.view === view && n.bound?.active());
   }
 
+  /** The record ID of the open file at this vault path, if it was admitted. */
+  noteId(path: string): string | undefined {
+    for (const [file, id] of this.ids) if (file.path === path) return id;
+    return undefined;
+  }
+
   reported(entries: readonly FenceEntry[], admit = true): void {
     this.held = new Set(entries.map(e => e.path));
+    const open = new Set([...this.fence.viewsByPath().values()].flat().map(view => view.file));
+    for (const file of this.ids.keys()) if (!open.has(file)) this.ids.delete(file);
     this.viewsChanged();
     if (!admit || !entries.length || !this.source.enabled()) return;
     const groups = this.fence.viewsByPath();
@@ -243,6 +254,7 @@ export class NoteRooms {
       if (!this.eligible(n, record) || (n.handle && n.handle.status !== "live")) return this.leave(n);
       if (!n.handle) {
         n.id = record.id;
+        this.ids.set(n.file, record.id);
         n.admission = undefined;
         void this.join(n, record.id);
         return;
@@ -364,6 +376,7 @@ export class NoteRooms {
   }
 
   stop(): void {
+    this.ids.clear();
     for (const n of this.notes.values()) this.leave(n, false);
   }
 }
