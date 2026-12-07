@@ -189,6 +189,7 @@ export async function reconcilePass(sync: NativeSync, defer: boolean, affected: 
   // What happened to one path: its activity line, and its settle deadline.
   const settled = (p: string, outcome: ActivityKind | null) => {
     if (outcome) sync.note(outcome, p, outcome === "deleted_remote" ? { from: "here" } : outcome === "deleted_here" ? { from: "remote" } : {});
+    if (outcome === "kept") new Notice(t`Not deleted: changed on another device (${p})`);
     if (Object.prototype.hasOwnProperty.call(pending, p)) { delete pending[p]; sync.persistSoon(); }
   };
   // Plain note sends (new here, or changed here only) wait until everything
@@ -248,6 +249,8 @@ export async function reconcilePass(sync: NativeSync, defer: boolean, affected: 
       delete sync.data.sending![p]; await sync.persist();
     }
     const decision = reconcileDecision(k, l?.hash, r);
+    const pullActivity = (item: Remote): ActivityKind =>
+      !l && k?.id === item.id && k.kind === item.kind && k.revision !== item.revision ? "kept" : "downloaded";
     const outcomes: Partial<Record<typeof decision, ActivityKind>> = { pull: "downloaded", push: "uploaded", deleteRemote: "deleted_remote", deleteLocal: "deleted_here", conflict: "conflict" };
     outcome = outcomes[decision] ?? null;
     if (kind === "resource") {
@@ -255,7 +258,7 @@ export async function reconcilePass(sync: NativeSync, defer: boolean, affected: 
     } else switch (decision) {
       case "none": if (k && l) sync.remember(p, r!, l.hash); break;
       case "remember": sync.remember(p, r!, l!.hash); break;
-      case "pull": await sync.pull(p, r!, l?.hash); break;
+      case "pull": await sync.pull(p, r!, l?.hash); outcome = pullActivity(r!); break;
       case "push":
         if (kind === "record" && !recovering) { sends.push({ p, signature }); continue; }
         try { await sync.push(p, l!, r); }
@@ -283,7 +286,7 @@ export async function reconcilePass(sync: NativeSync, defer: boolean, affected: 
             if (h && failure.mutationId) { (sync.data.handledRejections ??= {})[failure.mutationId] = h; await sync.persist(); }
             await sync.pull(p, fresh);
             if (h && fresh.confirmed === true) { h.handled = true; await sync.persist(); }
-            outcome = "downloaded";
+            outcome = pullActivity(fresh);
           } else outcome = "deleted_remote";
         }
         break;

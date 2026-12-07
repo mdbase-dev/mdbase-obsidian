@@ -106,7 +106,7 @@ export function validFilter(v: unknown): v is DeviceFilter {
 
 // ---- activity -------------------------------------------------------------
 
-export type ActivityKind = "uploaded" | "downloaded" | "deleted_here" | "deleted_remote" | "moved" | "conflict" | "not_synced";
+export type ActivityKind = "uploaded" | "downloaded" | "kept" | "deleted_here" | "deleted_remote" | "moved" | "conflict" | "not_synced";
 
 export interface ActivityEntry {
   at: number;

@@ -2659,6 +2659,14 @@ msgstr "未検証"
 msgid "not declared"
 msgstr "未定義"
 
+#: src/workspace/syncPane.ts
+msgid "Not deleted: changed on another device"
+msgstr "別のデバイスで変更されたため削除されませんでした"
+
+#: src/sync/native/pass.ts
+msgid "Not deleted: changed on another device ({p})"
+msgstr "別のデバイスで変更されたため削除されませんでした（{p}）"
+
 #: src/typeContracts.ts
 #: src/workspace/types/contractEditor.ts
 msgid "Not exposed"
