@@ -69,7 +69,7 @@
     "@bufbuild/cel": "0.6.0",
     "@callumalpass/mdbase-interop": "0.1.0-rc.2",
     "@lingui/core": "6.9.0",
-    "@mdbase-dev/sdk": "file:vendor/sdk-0f6aa5ed-production-0.9.30.tgz",
+    "@mdbase-dev/sdk": "file:vendor/sdk-623bb104-production-0.9.32.tgz",
     "@noble/hashes": "2.4.0",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
