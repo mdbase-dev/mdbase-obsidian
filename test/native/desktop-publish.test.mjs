@@ -323,6 +323,60 @@ test("case-insensitive host: local folder case-only rename moves existing remote
   assert.deepEqual(f.native.view().failures, []);
 });
 
+test("case-insensitive host: an unpaired local spelling cannot delete the original remote record", async t => {
+  const f = fixture(t);
+  const from = "Notes/mdbase.md", to = "Notes/Mdbase.md";
+  f.baseline(from);
+  delete f.native.data.paths[from].disk; // A valid journal without a saved file identity.
+  fs.renameSync(path.join(f.root, from), path.join(f.root, to));
+  f.put(to, "different local bytes");
+  simulateCaseInsensitiveHost(f);
+
+  const writes = [];
+  const call = f.native.call;
+  f.native.call = async (method, ...args) => {
+    if (["create", "replace", "remove"].includes(method)) writes.push(method);
+    return call(method, ...args);
+  };
+
+  await f.pass();
+  await f.pass();
+  assert.deepEqual(writes, [], "an ambiguous spelling must never send a delete or a create");
+  assert.equal(f.remote.get(from)?.id, "original");
+  assert.equal(f.remote.get(from)?.document, "base");
+  assert.equal(f.read(to), "different local bytes");
+  assert.equal(f.native.data.pathFailures?.[from]?.code, "case_collision");
+
+  fs.unlinkSync(path.join(f.root, to));
+  await f.pass();
+  assert.deepEqual(writes, ["remove"], "a genuine absence still allows a delete");
+  assert.equal(f.remote.size, 0);
+  assert.deepEqual(f.native.view().failures, []);
+});
+
+test("case-insensitive host: a spelling change during reconciliation prevents a delete", async t => {
+  const f = fixture(t);
+  const from = "Notes/mdbase.md", to = "Notes/Mdbase.md";
+  f.baseline(from);
+  const parked = path.join(f.root, ".plugin", "parked.md");
+  fs.renameSync(path.join(f.root, from), parked);
+  simulateCaseInsensitiveHost(f);
+
+  const local = f.native.local.bind(f.native);
+  let reads = 0;
+  f.native.local = async p => {
+    const result = await local(p);
+    // The source was absent in the topology scan and when read for the path decision.
+    if (p === from && ++reads === 2) fs.renameSync(parked, path.join(f.root, to));
+    return result;
+  };
+
+  assert.equal(await f.pass(), false);
+  assert.equal(f.remote.get(from)?.id, "original");
+  assert.equal(f.read(to), "base");
+  assert.equal(f.native.data.pathFailures?.[from]?.code, "case_collision");
+});
+
 test("case-insensitive host: distinct remote file colliding in case with local file fails closed without looping or overwriting", async t => {
   const f = fixture(t);
   f.baseline("Notes/note.md");
