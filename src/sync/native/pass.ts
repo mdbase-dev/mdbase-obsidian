@@ -17,6 +17,16 @@ import { isEditorBuffersDisagree, type default as NativeSync, type ItemKind, typ
 /** How many plain note sends run at once. The SDK confirms them in batches. */
 const SEND_CONCURRENCY = 16;
 
+function caseAlias(sync: NativeSync, path: string): string | undefined {
+  const actual = sync.host.actualPath?.(sync.vaultPath(path));
+  return actual && actual !== path ? actual : undefined;
+}
+
+function caseCollision(path: string) {
+  const message = `The local file exists as ${path}. Check the capitalization before syncing this note`;
+  return Object.assign(new Error(message), { code: "case_collision", issues: [{ message }] });
+}
+
 export async function reconcilePass(sync: NativeSync, defer: boolean, affected: Set<string> | undefined, retryFailed: boolean): Promise<boolean | undefined> {
   if (!sync.mirroring) return;
   await sync.checkOwnership();
@@ -173,9 +183,22 @@ export async function reconcilePass(sync: NativeSync, defer: boolean, affected: 
       }
     }
   }
+  // The exact spelling may appear absent even though the filesystem still
+  // resolves it to a local file. An unpaired alias cannot authorize a delete
+  // of the original or a separate create at the new spelling.
+  for (const { path } of missing) {
+    if (blockedSources.has(path) || !sync.data.paths[path] || !remotes.has(path)) continue;
+    const alias = caseAlias(sync, path);
+    if (!alias) continue;
+    blockedSources.add(path);
+    blockedSources.add(alias);
+    const signature = `case-collision:${JSON.stringify(alias)}`;
+    const failure = sync.data.pathFailures?.[path];
+    if (!failure?.unknown && failure?.signature !== signature) await notSynced(path, signature, caseCollision(alias));
+  }
   const pending = sync.data.pendingPaths ??= Object.create(null) as NonNullable<SyncState["pendingPaths"]>;
   const unsettled = new Set([...missing.map(m => m.path), ...added.map(a => a.path)].filter(p =>
-    (!sync.data.paths[p] && locals.has(p) && !remotes.has(p)) || (!!sync.data.paths[p] && !locals.has(p))));
+    !blockedSources.has(p) && ((!sync.data.paths[p] && locals.has(p) && !remotes.has(p)) || (!!sync.data.paths[p] && !locals.has(p)))));
   let pendingChanged = false;
   for (const p of Object.keys(pending)) if (paths.has(p) && (!unsettled.has(p) || !defer)) { delete pending[p]; pendingChanged = true; }
   if (defer) for (const p of unsettled) {
@@ -253,6 +276,11 @@ export async function reconcilePass(sync: NativeSync, defer: boolean, affected: 
       !l && k?.id === item.id && k.kind === item.kind && k.revision !== item.revision ? "kept" : "downloaded";
     const outcomes: Partial<Record<typeof decision, ActivityKind>> = { pull: "downloaded", push: "uploaded", deleteRemote: "deleted_remote", deleteLocal: "deleted_here", conflict: "conflict" };
     outcome = outcomes[decision] ?? null;
+    if (decision === "deleteRemote") {
+      // A case-only rename can also land after the topology scan.
+      const alias = caseAlias(sync, p);
+      if (alias) throw caseCollision(alias);
+    }
     if (kind === "resource") {
       if (await sync.reconcileDefinition(p, decision, l, r)) definitionsChanged = true;
     } else switch (decision) {
