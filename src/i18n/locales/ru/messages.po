@@ -105,10 +105,6 @@ msgid "{count, plural, one {One problem} other {# problems}}, such as {text}. Ru
 msgstr "{count, plural, one {Одна проблема} few {# проблемы} many {# проблем} other {# проблемы}}, например: {text}. Запустите проверку на вкладке «Проблемы», чтобы узнать, какие поля затронуты. Исправьте заметку, и она синхронизируется."
 
 #: src/workspace/types/fieldEditor.ts
-msgid "{currentName} nested field name"
-msgstr "{currentName}: имя вложенного поля"
-
-#: src/workspace/types/fieldEditor.ts
 msgid "{currentTarget} · missing"
 msgstr "{currentTarget} · отсутствует"
 
@@ -128,13 +124,10 @@ msgstr "{detail} Откройте синхронизацию mdbase."
 msgid "{displayField} · missing"
 msgstr "{displayField} · отсутствует"
 
+#: src/workspace/types/designForm.ts
 #: src/workspace/types/typeList.ts
 msgid "{errors, plural, one {# error} other {# errors}}"
 msgstr "{errors, plural, one {# ошибка} few {# ошибки} many {# ошибок} other {# ошибки}}"
-
-#: src/workspace/types/designForm.ts
-msgid "{errors, plural, one {# error} other {# errors}} · {warnings, plural, one {# warning} other {# warnings}}"
-msgstr "{errors, plural, one {# ошибка} few {# ошибки} many {# ошибок} other {# ошибки}} · {warnings, plural, one {# предупреждение} few {# предупреждения} many {# предупреждений} other {# предупреждения}}"
 
 #: src/workspace/syncPane.ts
 msgid "{failed, plural, one {# file couldn't sync} other {# files couldn't sync}}"
@@ -159,34 +152,6 @@ msgstr "{feature} нельзя выразить через стандартно�
 #: src/modals.ts
 msgid "{fieldCount, plural, one {# field} other {# fields}}"
 msgstr "{fieldCount, plural, one {# поле} few {# поля} many {# полей} other {# поля}}"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "{fieldLabel} {constraintLabel}"
-msgstr "{fieldLabel} {constraintLabel}"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "{fieldLabel} allowed value {valueNumber}"
-msgstr "{fieldLabel}: допустимое значение {valueNumber}"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "{fieldLabel} default"
-msgstr "{fieldLabel}: значение по умолчанию"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "{fieldLabel} description"
-msgstr "{fieldLabel}: описание"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "{fieldLabel} pattern"
-msgstr "{fieldLabel}: шаблон"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "{fieldLabel} target type"
-msgstr "{fieldLabel}: целевой тип"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "{fieldLabel} type"
-msgstr "{fieldLabel}: тип"
 
 #: src/typeContracts.ts
 msgid "{fieldReference} is {fieldType}, but the contract expects {contractType}."
@@ -251,10 +216,6 @@ msgstr "{issueCount, plural, one {# проблема} few {# проблемы} m
 #: src/workspace/issuesPane.ts
 msgid "{issueCount, plural, one {# issue} other {# issues}} · {allFiles, plural, one {# file} other {# files}}"
 msgstr "{issueCount, plural, one {# проблема} few {# проблемы} many {# проблем} other {# проблемы}} · {allFiles, plural, one {# файл} few {# файла} many {# файлов} other {# файла}}"
-
-#: src/workspaceView.ts
-msgid "{issueCount} issues"
-msgstr "Проблемы: {issueCount}"
 
 #: src/workspace/types/fieldEditor.ts
 msgid "{label} actions"
@@ -430,10 +391,6 @@ msgid "{sent, plural, one {# file sent} other {# files sent}}"
 msgstr "{sent, plural, one {Отправлен # файл} few {Отправлены # файла} many {Отправлено # файлов} other {Отправлены # файла}}"
 
 #: src/workspace/issuesPane.ts
-msgid "{severityLabel} · {field}"
-msgstr "{severityLabel} · {field}"
-
-#: src/workspace/issuesPane.ts
 msgid "{shown} of {filteredCount, plural, one {# issue} other {# issues}} · {filteredFiles, plural, one {# file} other {# files}}"
 msgstr "{shown} из {filteredCount, plural, one {# проблемы} few {# проблем} many {# проблем} other {# проблемы}} · {filteredFiles, plural, one {# файл} few {# файла} many {# файлов} other {# файла}}"
 
@@ -529,6 +486,7 @@ msgstr "{typeNames} · не проверено"
 msgid "{unresolved, plural, one {Synced. # edit made on two devices at once is worth a look.} other {Synced. # edits made on two devices at once are worth a look.}}"
 msgstr "{unresolved, plural, one {Синхронизировано. Стоит проверить # изменение, сделанное одновременно на двух устройствах.} few {Синхронизировано. Стоит проверить # изменения, сделанных одновременно на двух устройствах.} many {Синхронизировано. Стоит проверить # изменений, сделанных одновременно на двух устройствах.} other {Синхронизировано. Стоит проверить # изменения, сделанных одновременно на двух устройствах.}}"
 
+#: src/workspace/types/designForm.ts
 #: src/workspace/types/typeList.ts
 msgid "{warnings, plural, one {# warning} other {# warnings}}"
 msgstr "{warnings, plural, one {# предупреждение} few {# предупреждения} many {# предупреждений} other {# предупреждения}}"
@@ -1089,7 +1047,6 @@ msgid "Checking your files: catching up with changes from other devices"
 msgstr "Проверка ваших файлов: получение изменений с других устройств"
 
 #: src/fieldSummary.ts
-#: src/workspace/types/fieldEditor.ts
 msgid "Choice"
 msgstr "Выбор"
 
@@ -1538,6 +1495,7 @@ msgstr "Ошибки"
 
 #: src/typeDraft.ts
 #: src/typeModel.ts
+#: src/workspace/types/fieldEditor.ts
 msgid "Every field needs a name."
 msgstr "У каждого поля должно быть имя."
 
@@ -1597,10 +1555,6 @@ msgstr "Черновик восстановления экспортирован
 msgid "field"
 msgstr "поле"
 
-#: src/workspace/types/fieldEditor.ts
-msgid "Field"
-msgstr "Поле"
-
 #: src/validation.ts
 msgid "Field ''{field}'' must reference type ''{targetType}''"
 msgstr "Поле «{field}» должно ссылаться на тип «{targetType}»"
@@ -1640,10 +1594,6 @@ msgstr "Поле «{fieldPath}» должно содержать одно из �
 #: src/validation.ts
 msgid "Field ''{fieldPath}'' references a missing note"
 msgstr "Поле «{fieldPath}» ссылается на отсутствующую заметку"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "Field {fieldNumber} name"
-msgstr "Имя поля {fieldNumber}"
 
 #: src/workspace/types/contractEditor.ts
 msgid "Field mappings"
@@ -2021,7 +1971,6 @@ msgid "Line {line}"
 msgstr "Строка {line}"
 
 #: src/fieldSummary.ts
-#: src/workspace/types/fieldEditor.ts
 msgid "Link"
 msgstr "Ссылка"
 
@@ -2037,10 +1986,6 @@ msgstr "ссылка на неверный тип"
 #: src/typeContracts.ts
 msgid "List"
 msgstr "Список"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "List item"
-msgstr "Элемент списка"
 
 #: src/workspace/types/fieldEditor.ts
 msgid "List items"
@@ -2130,10 +2075,6 @@ msgstr "mdbase не смог найти эту коллекцию в вашей 
 #: src/sync/words.ts
 msgid "mdbase couldn't find that collection in your account. Check the link and the account you're signed in to."
 msgstr "mdbase не смог найти эту коллекцию в вашей учётной записи. Проверьте ссылку и учётную запись, в которую вы вошли."
-
-#: src/workspaceView.ts
-msgid "mdbase destinations"
-msgstr "Места назначения mdbase"
 
 #: src/sync/words.ts
 msgid "mdbase didn't answer."
@@ -2848,10 +2789,6 @@ msgstr "В каждой заметке изменяется только зат�
 msgid "Open {path}"
 msgstr "Открыть {path}"
 
-#: src/workspace/issuesPane.ts
-msgid "Open {path} at {field}"
-msgstr "Открыть {path} на поле {field}"
-
 #: src/workspace/syncPane.ts
 msgid "Open approval page"
 msgstr "Открыть страницу подтверждения"
@@ -3254,10 +3191,6 @@ msgstr "Общий доступ"
 #: src/workspace/types/impact.ts
 msgid "Show 200 of {total}"
 msgstr "Показать 200 из {total}"
-
-#: src/workspace/syncPane.ts
-msgid "Show activity"
-msgstr "Показать активность"
 
 #: src/workspace/types/impact.ts
 msgid "Show all {total}"
@@ -4005,6 +3938,7 @@ msgctxt "field property label"
 msgid "Type"
 msgstr "Тип"
 
+#: src/workspace/types/designForm.ts
 #: src/workspace/types/yamlSource.ts
 msgctxt "YAML problem location"
 msgid "Type"
@@ -4116,6 +4050,7 @@ msgstr "Разблокировка вашей коллекции."
 msgid "Unlocking…"
 msgstr "Разблокировка…"
 
+#: src/typeDraft.ts
 #: src/workspace/types/designForm.ts
 #: src/workspace/types/fieldEditor.ts
 msgid "Unnamed field"

@@ -1,7 +1,7 @@
 import { plural, t } from "@lingui/core/macro";
 import type { CollectionContractDescriptor } from "./contractTypes";
 import type { TypeEditorModel } from "./typeEditorTypes";
-import { frontmatterFromTypeModel, TypeNameRequiredError } from "./typeModel";
+import { frontmatterFromTypeModel, TypeNameRequiredError, validateMdbaseTypeName } from "./typeModel";
 import {
   assessMapping,
   contractFields,
@@ -18,6 +18,8 @@ export interface TypeDraftDiagnostic {
   severity: TypeDraftSeverity;
   path: string;
   message: string;
+  /** The top-level field it is about. */
+  fieldIndex?: number;
 }
 
 export interface TypeDraftChange {
@@ -192,8 +194,12 @@ export function validateTypeDraft(
 ): TypeDraftDiagnostic[] {
   const diagnostics: TypeDraftDiagnostic[] = [];
   const knownTypes = new Set(options.knownTypes ?? []);
+  const names = model.fields.map((field) => field.name.trim());
+  const fieldNamesValid = names.every(Boolean) && new Set(names).size === names.length;
   try {
-    frontmatterFromTypeModel(model);
+    // Building the document stops at a bad field name, which is reported on its field below.
+    if (fieldNamesValid) frontmatterFromTypeModel(model);
+    else validateMdbaseTypeName(model.name);
   } catch (error) {
     diagnostics.push({
       code: error instanceof TypeNameRequiredError ? "type_name_required" : "invalid_type_document",
@@ -204,18 +210,19 @@ export function validateTypeDraft(
   }
 
   const seen = new Set<string>();
-  for (const field of model.fields) {
-    const name = field.name.trim();
+  for (const [fieldIndex, field] of model.fields.entries()) {
+    const name = names[fieldIndex];
     const path = `fields.${name || "unnamed"}`;
+    const fieldDiagnostics: TypeDraftDiagnostic[] = [];
     if (!name) {
-      diagnostics.push({
+      fieldDiagnostics.push({
         code: "field_name_required",
         severity: "error",
         path,
         message: t`Every field needs a name.`,
       });
     } else if (seen.has(name)) {
-      diagnostics.push({
+      fieldDiagnostics.push({
         code: "duplicate_field_name",
         severity: "error",
         path,
@@ -223,7 +230,8 @@ export function validateTypeDraft(
       });
     }
     seen.add(name);
-    validateDefinition(field.definition, path, diagnostics, knownTypes);
+    validateDefinition(field.definition, path, fieldDiagnostics, knownTypes);
+    for (const diagnostic of fieldDiagnostics) diagnostics.push({ ...diagnostic, fieldIndex });
   }
 
   if (model.displayNameKey.trim() && !seen.has(model.displayNameKey.trim())) {
@@ -321,7 +329,7 @@ export function describeTypeChanges(
   const added = [...after.keys()].filter((name) => !before.has(name));
   const removed = [...before.keys()].filter((name) => !after.has(name));
   if (added.length) {
-    const fieldNames = added.join(", ");
+    const fieldNames = added.map((name) => name || t`Unnamed field`).join(", ");
     changes.push({
       code: "add_fields",
       risk: added.some((name) => after.get(name)?.definition.required === true) ? "high" : "safe",
@@ -329,7 +337,7 @@ export function describeTypeChanges(
     });
   }
   if (removed.length) {
-    const fieldNames = removed.join(", ");
+    const fieldNames = removed.map((name) => name || t`Unnamed field`).join(", ");
     changes.push({
       code: "remove_fields",
       risk: "high",

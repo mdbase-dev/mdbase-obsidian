@@ -81,7 +81,7 @@ export function resolveFilenameForType(typeDef: MdbaseTypeDef, frontmatter: Reco
   const displayFieldName = typeDef.display_name_key ?? "title";
   const displayValue = frontmatter[displayFieldName];
 
-  const fallback = `${typeDef.name}-${new Date().toISOString().slice(0, 10)}`;
+  const fallback = `${typeDef.name}-${localDateString(new Date())}`;
   const fallbackSource = typeof displayValue === "string" && displayValue.trim().length > 0 ? displayValue : fallback;
 
   if (typeDef.filename_pattern && typeDef.filename_pattern.trim().length > 0) {

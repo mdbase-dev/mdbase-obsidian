@@ -105,10 +105,6 @@ msgid "{count, plural, one {One problem} other {# problems}}, such as {text}. Ru
 msgstr "{count, plural, other {#件の問題}}があります。例: {text}。対象のフィールドを確認するには、問題タブで検証を実行してください。ノートを修正すると同期されます。"
 
 #: src/workspace/types/fieldEditor.ts
-msgid "{currentName} nested field name"
-msgstr "{currentName}のネストされたフィールド名"
-
-#: src/workspace/types/fieldEditor.ts
 msgid "{currentTarget} · missing"
 msgstr "{currentTarget} · 見つかりません"
 
@@ -128,13 +124,10 @@ msgstr "{detail} mdbaseの同期を開いてください。"
 msgid "{displayField} · missing"
 msgstr "{displayField} · 見つかりません"
 
+#: src/workspace/types/designForm.ts
 #: src/workspace/types/typeList.ts
 msgid "{errors, plural, one {# error} other {# errors}}"
 msgstr "{errors, plural, other {#件のエラー}}"
-
-#: src/workspace/types/designForm.ts
-msgid "{errors, plural, one {# error} other {# errors}} · {warnings, plural, one {# warning} other {# warnings}}"
-msgstr "{errors, plural, other {#件のエラー}} · {warnings, plural, other {#件の警告}}"
 
 #: src/workspace/syncPane.ts
 msgid "{failed, plural, one {# file couldn't sync} other {# files couldn't sync}}"
@@ -159,34 +152,6 @@ msgstr "{feature}は正規のv0.3書き込み動作として表現できない�
 #: src/modals.ts
 msgid "{fieldCount, plural, one {# field} other {# fields}}"
 msgstr "{fieldCount, plural, other {#個のフィールド}}"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "{fieldLabel} {constraintLabel}"
-msgstr "{fieldLabel} {constraintLabel}"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "{fieldLabel} allowed value {valueNumber}"
-msgstr "{fieldLabel}の許可された値{valueNumber}"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "{fieldLabel} default"
-msgstr "{fieldLabel}のデフォルト値"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "{fieldLabel} description"
-msgstr "{fieldLabel}の説明"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "{fieldLabel} pattern"
-msgstr "{fieldLabel}のパターン"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "{fieldLabel} target type"
-msgstr "{fieldLabel}の参照先タイプ"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "{fieldLabel} type"
-msgstr "{fieldLabel}のタイプ"
 
 #: src/typeContracts.ts
 msgid "{fieldReference} is {fieldType}, but the contract expects {contractType}."
@@ -251,10 +216,6 @@ msgstr "{issueCount, plural, other {#件の問題}}"
 #: src/workspace/issuesPane.ts
 msgid "{issueCount, plural, one {# issue} other {# issues}} · {allFiles, plural, one {# file} other {# files}}"
 msgstr "{issueCount, plural, other {#件の問題}} · {allFiles, plural, other {#件のファイル}}"
-
-#: src/workspaceView.ts
-msgid "{issueCount} issues"
-msgstr "{issueCount}件の問題"
 
 #: src/workspace/types/fieldEditor.ts
 msgid "{label} actions"
@@ -430,10 +391,6 @@ msgid "{sent, plural, one {# file sent} other {# files sent}}"
 msgstr "{sent, plural, other {#件のファイルを送信}}"
 
 #: src/workspace/issuesPane.ts
-msgid "{severityLabel} · {field}"
-msgstr "{severityLabel} · {field}"
-
-#: src/workspace/issuesPane.ts
 msgid "{shown} of {filteredCount, plural, one {# issue} other {# issues}} · {filteredFiles, plural, one {# file} other {# files}}"
 msgstr "{filteredCount, plural, other {#件の問題}}中{shown}件 · {filteredFiles, plural, other {#件のファイル}}"
 
@@ -529,6 +486,7 @@ msgstr "{typeNames} · 未検証"
 msgid "{unresolved, plural, one {Synced. # edit made on two devices at once is worth a look.} other {Synced. # edits made on two devices at once are worth a look.}}"
 msgstr "{unresolved, plural, other {同期しました。2台のデバイスで同時に行われた#件の編集を確認してください。}}"
 
+#: src/workspace/types/designForm.ts
 #: src/workspace/types/typeList.ts
 msgid "{warnings, plural, one {# warning} other {# warnings}}"
 msgstr "{warnings, plural, other {#件の警告}}"
@@ -1089,7 +1047,6 @@ msgid "Checking your files: catching up with changes from other devices"
 msgstr "ファイルを確認中: 他のデバイスからの変更を反映しています"
 
 #: src/fieldSummary.ts
-#: src/workspace/types/fieldEditor.ts
 msgid "Choice"
 msgstr "選択"
 
@@ -1538,6 +1495,7 @@ msgstr "エラー"
 
 #: src/typeDraft.ts
 #: src/typeModel.ts
+#: src/workspace/types/fieldEditor.ts
 msgid "Every field needs a name."
 msgstr "すべてのフィールドに名前が必要です。"
 
@@ -1597,10 +1555,6 @@ msgstr "復旧用の下書きを{path}にエクスポートしました。元の
 msgid "field"
 msgstr "フィールド"
 
-#: src/workspace/types/fieldEditor.ts
-msgid "Field"
-msgstr "フィールド"
-
 #: src/validation.ts
 msgid "Field ''{field}'' must reference type ''{targetType}''"
 msgstr "フィールド「{field}」はタイプ「{targetType}」を参照する必要があります"
@@ -1640,10 +1594,6 @@ msgstr "フィールド「{fieldPath}」には次のいずれかが必要です:
 #: src/validation.ts
 msgid "Field ''{fieldPath}'' references a missing note"
 msgstr "フィールド「{fieldPath}」が存在しないノートを参照しています"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "Field {fieldNumber} name"
-msgstr "フィールド{fieldNumber}の名前"
 
 #: src/workspace/types/contractEditor.ts
 msgid "Field mappings"
@@ -2021,7 +1971,6 @@ msgid "Line {line}"
 msgstr "{line}行目"
 
 #: src/fieldSummary.ts
-#: src/workspace/types/fieldEditor.ts
 msgid "Link"
 msgstr "リンク"
 
@@ -2037,10 +1986,6 @@ msgstr "異なるタイプへのリンク"
 #: src/typeContracts.ts
 msgid "List"
 msgstr "リスト"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "List item"
-msgstr "リストの項目"
 
 #: src/workspace/types/fieldEditor.ts
 msgid "List items"
@@ -2130,10 +2075,6 @@ msgstr "mdbaseはアカウント内にそのコレクションを見つけられ
 #: src/sync/words.ts
 msgid "mdbase couldn't find that collection in your account. Check the link and the account you're signed in to."
 msgstr "mdbaseはアカウント内にそのコレクションを見つけられませんでした。リンクとログイン中のアカウントを確認してください。"
-
-#: src/workspaceView.ts
-msgid "mdbase destinations"
-msgstr "mdbaseの保存先"
 
 #: src/sync/words.ts
 msgid "mdbase didn't answer."
@@ -2848,10 +2789,6 @@ msgstr "各ノートの対象フロントマターフィールドのみが変更
 msgid "Open {path}"
 msgstr "{path}を開く"
 
-#: src/workspace/issuesPane.ts
-msgid "Open {path} at {field}"
-msgstr "{path}の{field}を開く"
-
 #: src/workspace/syncPane.ts
 msgid "Open approval page"
 msgstr "承認ページを開く"
@@ -3254,10 +3191,6 @@ msgstr "共有"
 #: src/workspace/types/impact.ts
 msgid "Show 200 of {total}"
 msgstr "{total}件中200件を表示"
-
-#: src/workspace/syncPane.ts
-msgid "Show activity"
-msgstr "アクティビティを表示"
 
 #: src/workspace/types/impact.ts
 msgid "Show all {total}"
@@ -4005,6 +3938,7 @@ msgctxt "field property label"
 msgid "Type"
 msgstr "タイプ"
 
+#: src/workspace/types/designForm.ts
 #: src/workspace/types/yamlSource.ts
 msgctxt "YAML problem location"
 msgid "Type"
@@ -4116,6 +4050,7 @@ msgstr "コレクションのロックを解除しています。"
 msgid "Unlocking…"
 msgstr "ロックを解除中…"
 
+#: src/typeDraft.ts
 #: src/workspace/types/designForm.ts
 #: src/workspace/types/fieldEditor.ts
 msgid "Unnamed field"

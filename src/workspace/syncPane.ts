@@ -358,7 +358,6 @@ export class SyncPane {
     heading.createDiv({ cls: "setting-item-info" }).createDiv({ cls: "setting-item-name", text: t`Activity` });
     const filters = heading.createDiv({ cls: "setting-item-control mdbase-activity-filters" });
     filters.setAttr("role", "radiogroup");
-    filters.setAttr("aria-label", t`Show activity`);
     for (const [key, label] of activityFilters()) {
       const button = filters.createEl("button", { cls: "mdbase-activity-filter", text: label });
       button.setAttr("role", "radio");

@@ -56,6 +56,7 @@ export class TypesPane {
       model: () => this.model,
       markDirty: (render) => this.markDirty(render),
       typeEntries: () => this.typeEntries(),
+      onNameErrorReleased: () => this.updateDraftBar(),
     });
     this.impact = new TypeImpact(ctx, {
       draft: () => {
@@ -282,6 +283,10 @@ export class TypesPane {
         originalModel: () => this.originalModel,
         markDirty: (render) => this.markDirty(render),
         diagnostics: (draft) => this.diagnostics(draft),
+        openField: (field) => {
+          this.fields.openField(field);
+          this.ctx.render();
+        },
         onNameBlur: () => this.releaseNameError(),
       });
     } else this.yaml.render(editor, readOnly);
@@ -291,7 +296,8 @@ export class TypesPane {
   private renderDraftBar(container: HTMLElement, model: TypeEditorModel): void {
     const changes = describeTypeChanges(this.originalModel, model);
     const diagnostics = this.diagnostics(model);
-    const errorCount = diagnostics.filter((diagnostic) => diagnostic.severity === "error").length;
+    const errors = diagnostics.filter((diagnostic) => diagnostic.severity === "error");
+    const errorCount = errors.length;
     const highRiskCount = changes.filter((change) => change.risk === "high").length;
     const failing = this.impact.newlyFailing();
     const yamlErrors = this.editorMode === "yaml"
@@ -302,7 +308,9 @@ export class TypesPane {
     const shownErrors = this.editorMode === "yaml" ? yamlErrors : errorCount;
     summary.setAttr("data-tone", shownErrors ? "error" : failing || highRiskCount ? "warning" : "normal");
     summary.createSpan({
-      text: shownErrors ? plural(shownErrors, { one: "# error", other: "# errors" })
+      // One error says what it is; more are listed under Changes.
+      text: this.editorMode === "design" && errorCount === 1 ? errors[0].message
+        : shownErrors ? plural(shownErrors, { one: "# error", other: "# errors" })
         : failing ? plural(failing, { one: "# note would fail", other: "# notes would fail" })
           : highRiskCount ? plural(highRiskCount, { one: "# high-impact change", other: "# high-impact changes" })
             : t`Unsaved changes`,
@@ -326,24 +334,30 @@ export class TypesPane {
     save.onclick = () => void this.saveCurrentType();
   }
 
-  /** Draft diagnostics, less a new type's empty-name error while it is held. */
+  /** Draft diagnostics, less the empty-name errors of a new type or field while they are held. */
   private diagnostics(model: TypeEditorModel): TypeDraftDiagnostic[] {
     const diagnostics = validateTypeDraft(model, {
       knownTypes: this.typeEntries().map((type) => type.name),
       contracts: this.ctx.schema?.contracts.values(),
     });
-    if (!this.holdNameError || model.name.trim()) return diagnostics;
-    return diagnostics.filter((diagnostic) => diagnostic.code !== "type_name_required");
+    return diagnostics.filter((diagnostic) => !(
+      (diagnostic.code === "type_name_required" && this.holdNameError)
+      || (diagnostic.code === "field_name_required" && this.fields.holdsNameError(model, diagnostic.fieldIndex))
+    ));
   }
 
   /**
    * Stop holding the empty-name error. Runs on blur, often from a mousedown on
-   * a button, so it updates the save bar's text and Save state in place:
-   * replacing the buttons now would swallow that click.
+   * a button, so the save bar's text and Save state change in place: replacing
+   * the buttons now would swallow that click.
    */
   private releaseNameError(): void {
     if (!this.holdNameError) return;
     this.holdNameError = false;
+    this.updateDraftBar();
+  }
+
+  private updateDraftBar(): void {
     const pane = this.ctx.containerEl.querySelector<HTMLElement>(".mdbase-type-editor-pane");
     const bar = pane?.querySelector<HTMLElement>(".mdbase-draft-bar");
     if (!pane || !bar || !this.model) return;
@@ -454,9 +468,12 @@ export class TypesPane {
     if (!this.model || this.model.specProfile !== "v0.3" || this.model.readOnlyReason) return;
     if (this.editorMode === "yaml" && !this.readYamlDraftIntoModel()) return;
     this.holdNameError = false;
+    this.fields.releaseNameError();
     const diagnostics = this.diagnostics(this.model);
     const errors = diagnostics.filter((diagnostic) => diagnostic.severity === "error");
     if (errors.length) {
+      const field = this.model.fields[errors[0].fieldIndex ?? -1];
+      if (this.editorMode === "design" && field) this.fields.openField(field);
       this.ctx.message = plural(errors.length, { one: "# error must be fixed before saving.", other: "# errors must be fixed before saving." });
       this.ctx.render();
       new Notice(errors[0].message);

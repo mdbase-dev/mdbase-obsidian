@@ -13,6 +13,7 @@ import {
   MarkdownView,
   Notice,
   Platform,
+  type WorkspaceLeaf,
   Plugin,
   TFile,
   TFolder,
@@ -36,6 +37,7 @@ import {
 } from "./src/collectionConfig";
 import { loadContractDefinitions, loadTypeDefinitions } from "./src/typeDefinitions";
 import { getTypesForFile } from "./src/typeMatching";
+import { focusProperty } from "./src/propertyFocus";
 import { getTopLevelFieldFromIssuePath, validateCollection, validateFile } from "./src/validation";
 import type { StoredTypeDraft, TypeEditorModel } from "./src/typeEditorTypes";
 import {
@@ -582,16 +584,50 @@ export default class MdbasePlugin extends Plugin {
       return;
     }
 
-    const leaf = this.app.workspace.getLeaf(true);
-    await leaf.openFile(file);
-    if (field) {
-      this.revealFrontmatterField(file, field);
-    }
+    const open = this.leafShowing(file.path);
+    const leaf = open ?? this.app.workspace.getLeaf(!this.workspaceIsDocked());
+    if (open) await this.app.workspace.revealLeaf(open);
+    else await leaf.openFile(file);
+    this.app.workspace.setActiveLeaf(leaf, { focus: true });
+    if (field) await this.revealField(leaf, file, field);
   }
 
-  private revealFrontmatterField(file: TFile, fieldPath: string): void {
-    const leaf = this.app.workspace.getMostRecentLeaf();
-    if (!leaf) return;
+  /** A tab that already shows the file, so working through its issues doesn't pile up copies of it. */
+  private leafShowing(path: string): WorkspaceLeaf | null {
+    let found: WorkspaceLeaf | null = null;
+    this.app.workspace.iterateAllLeaves((leaf) => {
+      // Background tabs may not have loaded their view yet; their state still names the file.
+      const state = leaf.getViewState();
+      if (!found && ["markdown", "image", "pdf"].includes(state.type) && state.state?.file === path) found = leaf;
+    });
+    return found;
+  }
+
+  /** The workspace is beside the notes, so a note opens in the current tab, as it does from Obsidian's search. */
+  private workspaceIsDocked(): boolean {
+    const root = this.app.workspace.getActiveViewOfType(MdbaseWorkspaceView)?.leaf.getRoot();
+    return root !== undefined && (root === this.app.workspace.leftSplit || root === this.app.workspace.rightSplit);
+  }
+
+  /**
+   * Put the person on the property. Live Preview and Reading view show it in
+   * Obsidian's Properties list, where a cursor in the hidden YAML can't be
+   * seen; Source mode shows the YAML itself.
+   */
+  private async revealField(leaf: WorkspaceLeaf, file: TFile, fieldPath: string): Promise<void> {
+    const view = leaf.view;
+    if (!(view instanceof MarkdownView)) return;
+    const key = getTopLevelFieldFromIssuePath(fieldPath);
+    // The Properties list fills in shortly after the note opens.
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      if (focusProperty(view.contentEl, key, !Platform.isMobile)) return;
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 30));
+      if (leaf.view !== view || view.file?.path !== file.path) return;
+    }
+    this.revealFrontmatterField(leaf, file, fieldPath);
+  }
+
+  private revealFrontmatterField(leaf: WorkspaceLeaf, file: TFile, fieldPath: string): void {
     if (!(leaf.view instanceof MarkdownView)) return;
 
     const view = leaf.view;
