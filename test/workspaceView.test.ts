@@ -481,7 +481,7 @@ test("the type list shows note and issue counts, and field rows show their const
   f.host.getIssues = () => [{ path: "tasks/a.md", severity: "error", code: "schema_required", message: "", type: "task" }] as never;
   await f.view.selectType("_types/task.md");
   const rows = Array.from(f.root.querySelectorAll(".mdbase-type-row")).map((row) =>
-    [row.querySelector(".mdbase-type-name")?.textContent, ...Array.from(row.querySelectorAll(".tree-item-flair")).map((flair) => flair.getAttribute("aria-label"))].join(" "));
+    [row.querySelector(".mdbase-type-name")?.textContent, ...Array.from(row.querySelectorAll(".tree-item-flair")).map((flair) => flair.getAttribute("aria-label") ?? flair.textContent)].join(" "));
   assert.deepEqual(rows, ["note 1 note", "task 1 error 2 notes"]);
   const taskRow = Array.from(f.root.querySelectorAll<HTMLElement>(".mdbase-type-row")).find((row) => row.textContent?.includes("task"))!;
   assert.match(visibleText(taskRow), /task 1 2 notes/, "the note count says what it counts");
@@ -612,7 +612,7 @@ test("a new type starts in Name and holds the missing-name error until Name lose
   assert.equal(f.root.ownerDocument.activeElement, name, "focus is in Name");
   assert.doesNotMatch(f.text(), /error|name is required|Give the type a name/i);
   name.dispatchEvent(new f.dom.window.Event("blur"));
-  assert.match(visibleText(f.root.querySelector(".mdbase-draft-bar")!), /1 error/);
+  assert.match(visibleText(f.root.querySelector(".mdbase-draft-bar")!), /Type name is required\./, "a single error is named, not counted");
   assert.match(f.text(), /Give the type a name/);
   assert.equal(button(f.root, "Save").disabled, true);
   await f.view.onClose();
@@ -664,7 +664,7 @@ test("matching previews the notes a type matches, and the review lists notes a d
   await f.view.selectType("_types/task.md");
   await settle();
   assert.match(visibleText(f.root.querySelector("[data-disclosure='type-matching'] > summary")!), /Matching · 2 notes/);
-  const max = f.root.querySelector<HTMLInputElement>("[aria-label='priority maximum']")!;
+  const max = fieldNode(f.root, "priority").querySelector<HTMLInputElement>("[data-focus-key$='-max']")!;
   max.value = "1";
   max.dispatchEvent(new f.dom.window.Event("input"));
   await new Promise<void>((resolve) => setTimeout(resolve, 450));
@@ -680,12 +680,56 @@ test("editing one enum value keeps the others' types and allows commas", async (
   await f.view.selectType("_types/task.md");
   fieldNode(f.root, "status").open = true;
   f.state.render();
-  const input = f.root.querySelector<HTMLInputElement>("[aria-label='status allowed value 1']")!;
+  const input = fieldNode(f.root, "status").querySelector<HTMLInputElement>("[data-focus-key$='-value-0']")!;
   input.value = "3";
   input.dispatchEvent(new f.dom.window.Event("input"));
   assert.deepEqual(f.state.model.fields[2].definition.values, [3, 2, "done, later"]);
   button(f.root, "Add value").click();
   assert.deepEqual(f.state.model.fields[2].definition.values, [3, 2, "done, later", ""]);
+  await f.view.onClose();
+  f.dom.window.close();
+});
+
+test("Add field starts in the new field's Name and says once that a name is missing, after it is left", async () => {
+  const f = typesFixture();
+  await f.view.selectType("_types/task.md");
+  const bar = () => visibleText(f.root.querySelector(".mdbase-draft-bar")!);
+  button(f.root, "Add field").click();
+  await settle();
+  const name = f.root.ownerDocument.activeElement as HTMLInputElement;
+  const node = name.closest<HTMLDetailsElement>(".mdbase-field-node")!;
+  assert.match(name.getAttribute("data-focus-key") ?? "", /-name$/);
+  assert.equal(name.value, "");
+  assert.ok(node.open);
+  assert.doesNotMatch(f.text(), /Every field needs a name/, "nothing is wrong yet");
+  name.value = "due";
+  name.dispatchEvent(new f.dom.window.Event("input"));
+  assert.equal(node.querySelector(".mdbase-field-summary-name")!.textContent, "due", "the row takes the name as it is typed");
+  name.value = "";
+  name.dispatchEvent(new f.dom.window.Event("input"));
+  node.querySelector<HTMLSelectElement>("[data-focus-key$='-type']")!.focus();
+  assert.doesNotMatch(bar(), /Every field needs a name/, "choosing a type first is not leaving the field");
+  button(f.root, "YAML").focus();
+  assert.match(bar(), /^Every field needs a name\./);
+  assert.equal(button(f.root, "Save").disabled, true);
+  await f.view.onClose();
+  f.dom.window.close();
+});
+
+test("an error listed under Changes opens its field", async () => {
+  const f = typesFixture();
+  await f.view.selectType("_types/task.md");
+  const name = fieldNode(f.root, "priority").querySelector<HTMLInputElement>("[data-focus-key$='-name']")!;
+  name.value = "title";
+  name.dispatchEvent(new f.dom.window.Event("input"));
+  button(f.root, "Review").click();
+  const place = f.root.querySelector<HTMLButtonElement>("button.mdbase-diagnostic-place")!;
+  assert.equal(place.textContent, "title");
+  place.click();
+  await settle();
+  const node = f.root.ownerDocument.activeElement!.closest<HTMLDetailsElement>(".mdbase-field-node")!;
+  assert.ok(node.open);
+  assert.equal(node.querySelector<HTMLSelectElement>("[data-focus-key$='-type']")!.value, "integer", "the repeated field, not the one it repeats");
   await f.view.onClose();
   f.dom.window.close();
 });
@@ -745,12 +789,42 @@ test("Issues grouped by rule offer one bulk fix and jump to the rule's field", a
   assert.equal(f.root.querySelector(".mdbase-issue-file-count")!.getAttribute("aria-label"), "2 notes");
   assert.ok(button(f.root, "Add placeholder · 2 notes"));
   assert.equal(f.root.querySelector(".mdbase-issue-row")!.getAttribute("title"), "schema_required: JSON Schema required failed");
+  assert.equal(f.text().split("Missing required field 'title'").length - 1, 1, "what every note shares is said once");
   button(f.root, "Edit title in task").click();
   await settle();
   assert.equal(f.state.destination, "types");
   assert.equal(f.state.selectedPath, "_types/task.md");
   assert.ok(fieldNode(f.root, "title").open, "the rule's field is expanded");
   assert.deepEqual(fixed, []);
+  await f.view.onClose();
+  f.dom.window.close();
+});
+
+test("an issue opens its note at the field from anywhere on its row, but not from the row's own buttons", async () => {
+  const f = typesFixture();
+  const opened: unknown[][] = [];
+  Object.assign(f.host, {
+    getIssues: () => [{ path: "tasks/a.md", severity: "error", code: "schema_required", field: "title", type: "task", message: "Missing required field 'title'" }],
+    getQuickFixLabel: () => "Add placeholder",
+    applyQuickFix: async () => true,
+    applyQuickFixes: async () => ({ changed: 1, skipped: 0 }),
+    openFileByPath: async (...args: unknown[]) => { opened.push(args); },
+  });
+  f.state.destination = "issues";
+  f.state.render();
+  f.root.querySelector<HTMLElement>(".mdbase-issue-message")!.click();
+  assert.deepEqual(opened.map((args) => args.slice(0, 2)), [["tasks/a.md", "title"]]);
+  button(f.root.querySelector<HTMLElement>(".mdbase-issue-row")!, "Add placeholder").click();
+  await settle();
+  assert.equal(opened.length, 1);
+  const message = f.root.querySelector<HTMLElement>(".mdbase-issue-message")!;
+  const selection = f.dom.window.document.getSelection()!;
+  selection.selectAllChildren(message);
+  message.click();
+  assert.equal(opened.length, 1, "selecting the message to copy it stays here");
+  selection.selectAllChildren(f.root.querySelector(".mdbase-issue-group-header")!);
+  message.click();
+  assert.equal(opened.length, 2, "text selected elsewhere doesn't matter");
   await f.view.onClose();
   f.dom.window.close();
 });
@@ -1566,6 +1640,37 @@ test("background status updates keep focus on tabs and never rebuild Sync while 
   f.sync.set({ busy: null });
   assert.equal(f.dom.window.document.activeElement, link, "the same input survives a status update");
   await f.view.onClose();
+  f.dom.window.close();
+});
+
+test("a status update between a press and its release waits, so the click reaches its button", async () => {
+  const f = fixture(true);
+  Object.assign(f.host, { loadWorkspaceSchema: async () => null });
+  await f.view.onOpen();
+  await f.view.setState({ destination: "sync" }, {} as never);
+  const settings = button(f.root, "Sync settings");
+  const pointer = (type: string) => new f.dom.window.MouseEvent(type, { bubbles: true, button: 0 });
+  settings.dispatchEvent(pointer("pointerdown"));
+  f.sync.set({ collection: null });
+  assert.ok(settings.isConnected, "the pressed button stays");
+  settings.dispatchEvent(pointer("pointerup"));
+  settings.click();
+  assert.equal(f.settingsOpened(), 1);
+  await settle();
+  assert.equal(settings.isConnected, false, "the update follows the click");
+  await f.view.onClose();
+  f.dom.window.close();
+});
+
+test("a message about one tab doesn't follow the person to another", async () => {
+  const f = fixture();
+  f.state.destination = "issues";
+  f.state.transientMessage = "Unsaved changes discarded.";
+  f.state.render();
+  assert.match(f.text(), /Unsaved changes discarded/);
+  f.root.querySelector<HTMLButtonElement>("[data-focus-key='destination-sync']")!.click();
+  await settle();
+  assert.doesNotMatch(f.text(), /Unsaved changes discarded/);
   f.dom.window.close();
 });
 

@@ -39,6 +39,9 @@ export class MdbaseWorkspaceView extends ItemView implements WorkspaceContext {
   private readonly navigationId = `mdbase-workspace-${++MdbaseWorkspaceView.nextNavigationId}`;
   private refreshVersion = 0;
   private unsubscribeSync: (() => void) | null = null;
+  /** A mouse button or finger is down in the pane, so its buttons must stay put until it is up. */
+  private pressing = false;
+  private afterPress: (() => void) | null = null;
 
   constructor(leaf: WorkspaceLeaf, readonly host: MdbaseWorkspaceHost) {
     super(leaf);
@@ -61,7 +64,7 @@ export class MdbaseWorkspaceView extends ItemView implements WorkspaceContext {
   }
 
   refreshValidationControls(): void {
-    if (this.destination === "issues") this.render();
+    this.whenNotPressing(() => { if (this.destination === "issues") this.render(); });
   }
 
   updateValidationProgress(): void { this.issues.updateValidationProgress(); }
@@ -88,18 +91,49 @@ export class MdbaseWorkspaceView extends ItemView implements WorkspaceContext {
     });
     // Inputs on Sync keep their text across renders; a background status
     // update rebuilds Sync only when nothing there has focus.
-    this.unsubscribeSync = this.host.syncController.subscribe(() => {
+    this.registerDomEvent(this.containerEl, "pointerdown", (event: PointerEvent) => this.trackPress(event), true);
+    this.unsubscribeSync = this.host.syncController.subscribe(() => this.whenNotPressing(() => {
       const active = this.containerEl.ownerDocument.activeElement;
       const typing = active !== null && this.containerEl.contains(active) && active.matches("input, textarea");
       if (this.destination === "sync" && !typing) this.render();
       else this.renderTopbarOnly();
-    });
+    }));
     // Obsidian calls setState after onOpen. Load there, once the restored or
     // requested destination is known, rather than scanning Types before Sync.
   }
 
+  /**
+   * Rebuilding the pane between a press and its release drops the click, which
+   * made Sync's buttons unreliable while it was busy. Updates that arrive in
+   * between wait for the release.
+   */
+  private trackPress(event: PointerEvent): void {
+    if (event.button !== 0 || this.pressing) return;
+    this.pressing = true;
+    const document = this.containerEl.ownerDocument;
+    const release = () => {
+      document.removeEventListener("pointerup", release, true);
+      document.removeEventListener("pointercancel", release, true);
+      // The click follows the release; let it reach its button first.
+      window.setTimeout(() => {
+        this.pressing = false;
+        const update = this.afterPress;
+        this.afterPress = null;
+        update?.();
+      }, 0);
+    };
+    document.addEventListener("pointerup", release, true);
+    document.addEventListener("pointercancel", release, true);
+  }
+
+  private whenNotPressing(update: () => void): void {
+    if (this.pressing) this.afterPress = update;
+    else update();
+  }
+
   async onClose(): Promise<void> {
     this.refreshVersion++;
+    this.afterPress = null;
     this.unsubscribeSync?.();
     this.unsubscribeSync = null;
     await this.types.dispose();
@@ -132,6 +166,8 @@ export class MdbaseWorkspaceView extends ItemView implements WorkspaceContext {
   }
 
   showDestination(destination: Destination): void {
+    // A message is about what was just done here; it means nothing on another tab.
+    if (destination !== this.destination) this.message = "";
     this.destination = destination;
     this.render();
     if (destination === "types") void this.refresh();
@@ -273,10 +309,10 @@ export class MdbaseWorkspaceView extends ItemView implements WorkspaceContext {
       .find((element) => element.getAttr("data-focus-key") === key);
   }
 
+  /** Obsidian shows the label as its own tooltip; a title as well would show it twice. */
   iconButton(container: HTMLElement, icon: string, label: string, focusKey: string): HTMLButtonElement {
     const button = container.createEl("button", { cls: "clickable-icon mdbase-icon-button" });
     button.setAttr("aria-label", label);
-    button.setAttr("title", label);
     button.setAttr("data-focus-key", `action-${focusKey}`);
     setIcon(button, icon);
     return button;
@@ -301,7 +337,6 @@ export class MdbaseWorkspaceView extends ItemView implements WorkspaceContext {
     const topbar = container.createDiv({ cls: "mdbase-topbar" });
     const nav = topbar.createDiv({ cls: "nav-buttons-container mdbase-nav" });
     nav.setAttr("role", "tablist");
-    nav.setAttr("aria-label", t`mdbase destinations`);
     const destinations = [["sync", t`Sync`, "refresh-cw"], ["types", t`Types`, "shapes"], ["issues", t`Issues`, "alert-triangle"]] as const;
     for (const [index, [destination, label, icon]] of destinations.entries()) {
       const button = nav.createEl("button", { cls: "clickable-icon nav-action-button mdbase-nav-button" });
@@ -316,8 +351,7 @@ export class MdbaseWorkspaceView extends ItemView implements WorkspaceContext {
       if (this.destination === destination) button.addClass("is-active");
       if (destination === "issues" && this.host.getIssues().length) {
         const issueCount = this.host.getIssues().length;
-        const count = button.createSpan({ cls: "mdbase-count", text: compactCount(issueCount) });
-        count.setAttr("title", t`${issueCount} issues`);
+        button.createSpan({ cls: "mdbase-count", text: compactCount(issueCount) });
         button.setAttr("aria-label", t`Issues · ${plural(issueCount, { one: "# validation issue", other: "# validation issues" })}`);
       }
       const tabStatus = destination === "sync" ? this.syncTabStatus() : null;
@@ -325,12 +359,10 @@ export class MdbaseWorkspaceView extends ItemView implements WorkspaceContext {
       if (tabStatus) {
         const indicator = button.createSpan({ cls: "mdbase-count mdbase-nav-status", text: tabStatus.label });
         indicator.setAttr("data-kind", tabStatus.kind);
-        indicator.setAttr("title", tabStatus.detail);
         const detail = tabStatus.detail;
         button.setAttr("aria-label", t`Sync · ${detail}`);
       } else if (attention) {
-        const count = button.createSpan({ cls: "mdbase-count", text: compactCount(attention.count) });
-        count.setAttr("title", attention.label);
+        button.createSpan({ cls: "mdbase-count", text: compactCount(attention.count) });
         const label = attention.label;
         button.setAttr("aria-label", t`Sync · ${label}`);
       }

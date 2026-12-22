@@ -23,6 +23,8 @@ export class FieldEditor {
   query = "";
   private pendingFieldReveal: string | null = null;
   private readonly expandedFields = new Set<string>();
+  /** A field just added: its missing name isn't an error until the person moves on. */
+  private unnamedField: Record<string, unknown> | null = null;
   private readonly fieldIds = new WeakMap<Record<string, unknown>, string>();
   private nextFieldId = 1;
 
@@ -33,8 +35,29 @@ export class FieldEditor {
       model(): TypeEditorModel | null;
       markDirty(render?: boolean): void;
       typeEntries(): MdbaseTypeDef[];
+      /** The missing name of a field just added now counts as an error. */
+      onNameErrorReleased(): void;
     },
   ) {}
+
+  /** Whether the missing name of the field at `index` is still held back. */
+  holdsNameError(model: TypeEditorModel, index: number | undefined): boolean {
+    return index !== undefined && this.unnamedField !== null && model.fields[index]?.definition === this.unnamedField;
+  }
+
+  /** Stop holding back a new field's missing name, when Save asks for every error. */
+  releaseNameError(): void {
+    this.unnamedField = null;
+  }
+
+  /** Open a top-level field at the next render, with the cursor in its name when that is what's missing. */
+  openField(field: TypeEditorField): void {
+    const id = this.fieldId(field.definition);
+    this.query = "";
+    this.expandedFields.add(id);
+    this.pendingFieldReveal = id;
+    this.ctx.pendingFocusKey = field.name.trim() ? `field-${id}-summary` : `field-${id}-name`;
+  }
 
   /** Scroll to and highlight a field revealed before the render. */
   afterRender(root: HTMLElement): void {
@@ -88,9 +111,10 @@ export class FieldEditor {
     const addField = this.ctx.iconButton(headerActions, "plus", t`Add field`, "add-field");
     addField.disabled = readOnly;
     addField.onclick = () => {
-      const definition: Record<string, unknown> = { type: "string" };
-      model.fields.push({ name: "", definition });
-      this.expandedFields.add(this.fieldId(definition));
+      const field: TypeEditorField = { name: "", definition: { type: "string" } };
+      model.fields.push(field);
+      this.unnamedField = field.definition;
+      this.openField(field);
       this.deps.markDirty(true);
     };
     if (model.fields.length > 6 || this.query) {
@@ -98,7 +122,6 @@ export class FieldEditor {
       const fieldActions = fieldToolbar.createDiv({ cls: "mdbase-field-toolbar-actions" });
       const fieldSearch = fieldActions.createEl("input", { type: "search" });
       fieldSearch.placeholder = t`Filter fields`;
-      fieldSearch.setAttr("aria-label", t`Filter fields`);
       fieldSearch.setAttr("data-focus-key", "field-search");
       fieldSearch.value = this.query;
       fieldSearch.oninput = () => {
@@ -124,10 +147,8 @@ export class FieldEditor {
 
   private renderFieldRow(container: HTMLElement, field: TypeEditorField, index: number, readOnly: boolean): void {
     const fields = this.deps.model()?.fields ?? [];
-    const fieldNumber = index + 1;
     this.renderFieldDefinition(container, field.definition, {
       name: field.name,
-      nameLabel: t`Field ${fieldNumber} name`,
       onNameInput: (value) => {
         field.name = value;
         this.deps.markDirty();
@@ -160,7 +181,6 @@ export class FieldEditor {
     definition: Record<string, unknown>,
     options: {
       name?: string;
-      nameLabel: string;
       staticLabel?: string;
       onNameInput?: (value: string) => void;
       onNameCommit?: (value: string, input: HTMLInputElement) => void;
@@ -195,7 +215,7 @@ export class FieldEditor {
     const chevron = summary.createSpan({ cls: "mdbase-field-chevron" });
     chevron.setAttr("aria-hidden", "true");
     setIcon(chevron, "chevron-right");
-    summary.createSpan({ cls: "mdbase-field-summary-name", text: label });
+    const summaryName = summary.createSpan({ cls: "mdbase-field-summary-name", text: label });
     const fixed = "const" in definition;
     summary.createSpan({
       cls: "mdbase-field-summary-type",
@@ -226,10 +246,27 @@ export class FieldEditor {
       name.id = `mdbase-${fieldId}-name`;
       nameLabel.htmlFor = name.id;
       name.setAttr("data-focus-key", `field-${fieldId}-name`);
-      name.setAttr("aria-label", options.nameLabel);
       name.value = options.name ?? "";
       name.disabled = options.readOnly;
-      if (options.onNameInput) name.oninput = () => options.onNameInput?.(name.value);
+      if (options.onNameInput) {
+        const error = row.createDiv({ cls: "mdbase-constraint-error mdbase-field-name-error" });
+        const showError = () => {
+          error.textContent = !name.value.trim() && this.unnamedField !== definition ? t`Every field needs a name.` : "";
+        };
+        showError();
+        name.oninput = () => {
+          options.onNameInput?.(name.value);
+          summaryName.textContent = name.value || t`Unnamed field`;
+          showError();
+        };
+        node.addEventListener("focusout", (event) => {
+          // Choosing the new field's type before naming it is fine; a re-render isn't leaving it.
+          if (this.unnamedField !== definition || !node.isConnected || node.contains(event.relatedTarget as Node | null)) return;
+          this.unnamedField = null;
+          showError();
+          this.deps.onNameErrorReleased();
+        });
+      }
       if (options.onNameCommit) name.onchange = () => options.onNameCommit?.(name.value, name);
     }
 
@@ -239,8 +276,6 @@ export class FieldEditor {
     type.id = `mdbase-${fieldId}-type`;
     typeLabel.htmlFor = type.id;
     type.setAttr("data-focus-key", `field-${fieldId}-type`);
-    const fieldLabel = options.name || options.staticLabel || t`Field`;
-    type.setAttr("aria-label", t`${fieldLabel} type`);
     for (const value of FIELD_TYPES) type.createEl("option", { value, text: fieldTypeLabel(value) });
     type.value = definitionType(definition);
     type.disabled = options.readOnly;
@@ -275,7 +310,6 @@ export class FieldEditor {
     description.id = `mdbase-${fieldId}-description`;
     descriptionLabel.htmlFor = description.id;
     description.setAttr("data-focus-key", `field-${fieldId}-description`);
-    description.setAttr("aria-label", t`${fieldLabel} description`);
     description.value = typeof definition.description === "string" ? definition.description : "";
     description.disabled = options.readOnly;
     description.oninput = () => {
@@ -356,7 +390,6 @@ export class FieldEditor {
     const supportsDefault = !["list", "object", "any", "link"].includes(typeName);
     if (!controls.length && typeName !== "string" && !supportsDefault) return;
     const details = node.createDiv({ cls: "mdbase-field-details mdbase-field-constraints" });
-    const fieldLabel = options.name || options.staticLabel || t`Field`;
     const fieldId = this.fieldId(definition);
     for (const [key, label] of controls) {
       const cell = details.createDiv({ cls: "mdbase-constraint" });
@@ -365,8 +398,6 @@ export class FieldEditor {
       input.id = `mdbase-${fieldId}-${key}`;
       labelEl.htmlFor = input.id;
       input.setAttr("data-focus-key", `field-${fieldId}-${key}`);
-      const constraintLabel = label.toLowerCase();
-      input.setAttr("aria-label", t`${fieldLabel} ${constraintLabel}`);
       if (key.endsWith("length") || typeName === "integer") input.step = "1";
       if (key.endsWith("length")) input.min = "0";
       input.value = typeof definition[key] === "number" ? String(definition[key]) : "";
@@ -386,7 +417,6 @@ export class FieldEditor {
       input.id = `mdbase-${fieldId}-pattern`;
       labelEl.htmlFor = input.id;
       input.setAttr("data-focus-key", `field-${fieldId}-pattern`);
-      input.setAttr("aria-label", t`${fieldLabel} pattern`);
       input.placeholder = t`Regular expression`;
       input.spellcheck = false;
       input.value = typeof definition.pattern === "string" ? definition.pattern : "";
@@ -428,7 +458,6 @@ export class FieldEditor {
     const input = cell.createEl("input", { type: "text" });
     input.id = controlId;
     input.setAttr("data-focus-key", `field-${fieldId}-default`);
-    input.setAttr("aria-label", t`${fieldLabel} default`);
     const dateFormat = "YYYY-MM-DD";
     const timeFormat = "HH:MM";
     input.placeholder = typeName === "date" ? dateFormat : typeName === "time" ? timeFormat : t`None`;
@@ -476,7 +505,6 @@ export class FieldEditor {
     refreshSummary: () => void,
   ): void {
     const details = node.createDiv({ cls: "mdbase-field-details mdbase-enum-values" });
-    const fieldLabel = options.name || options.staticLabel || t`Choice`;
     const fieldId = this.fieldId(definition);
     details.createDiv({ cls: "mdbase-field-children-label", text: t`Allowed values` });
     const values: unknown[] = Array.isArray(definition.values) ? definition.values : [];
@@ -489,8 +517,6 @@ export class FieldEditor {
       row.setAttr("role", "listitem");
       const input = row.createEl("input", { type: "text" });
       input.setAttr("data-focus-key", `field-${fieldId}-value-${index}`);
-      const valueNumber = index + 1;
-      input.setAttr("aria-label", t`${fieldLabel} allowed value ${valueNumber}`);
       input.value = scalarText(value);
       input.disabled = options.readOnly;
       input.oninput = () => {
@@ -546,8 +572,6 @@ export class FieldEditor {
     const targetLabel = details.createEl("label", { text: t`Target type` });
     const target = details.createEl("select");
     target.setAttr("data-focus-key", `field-${fieldId}-target`);
-    const fieldLabel = options.name || options.staticLabel || t`Link`;
-    target.setAttr("aria-label", t`${fieldLabel} target type`);
     target.createEl("option", { value: "", text: t`Any type` });
     const currentTarget = typeof definition.target === "string" ? definition.target : "";
     for (const type of this.deps.typeEntries()) target.createEl("option", { value: type.name, text: type.name });
@@ -585,7 +609,6 @@ export class FieldEditor {
     if (!isRecord(definition.items) && !options.readOnly) definition.items = items;
     this.renderFieldDefinition(children, items, {
       staticLabel: t`Item`,
-      nameLabel: t`List item`,
       readOnly: options.readOnly,
       depth: options.depth + 1,
     });
@@ -606,7 +629,10 @@ export class FieldEditor {
     add.onclick = () => {
       const name = nextNestedFieldName(fields);
       setOwnField(fields, name, { type: "string" });
-      this.expandedFields.add(this.fieldId(fields[name] as Record<string, unknown>));
+      const id = this.fieldId(fields[name] as Record<string, unknown>);
+      this.expandedFields.add(id);
+      this.pendingFieldReveal = id;
+      this.ctx.pendingFocusKey = `field-${id}-name`;
       this.deps.markDirty(true);
     };
     const entries = Object.entries(fields).filter((entry): entry is [string, Record<string, unknown>] => isRecord(entry[1]));
@@ -618,7 +644,6 @@ export class FieldEditor {
       let currentName = initialName;
       this.renderFieldDefinition(list, childDefinition, {
         name: currentName,
-        nameLabel: t`${currentName} nested field name`,
         onNameCommit: (value, input) => {
           const nextName = value.trim();
           if (!nextName) {

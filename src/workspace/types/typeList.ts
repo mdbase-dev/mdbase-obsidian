@@ -39,7 +39,6 @@ export function renderTypeList(container: HTMLElement, env: TypeListEnv): void {
   search.addClass("mdbase-type-search");
   search.placeholder = t`Search types`;
   search.spellcheck = false;
-  search.setAttr("aria-label", t`Search types`);
   search.setAttr("data-focus-key", "type-search");
   search.value = env.query;
   search.oninput = () => {
@@ -91,7 +90,6 @@ export function renderTypeList(container: HTMLElement, env: TypeListEnv): void {
     if (unsaved) {
       const dot = inner.createSpan({ cls: "mdbase-unsaved-dot" });
       dot.setAttr("aria-label", t`Unsaved changes`);
-      dot.setAttr("title", t`Unsaved changes`);
     }
     const typeStat = stats.get(type.name);
     if (ctx.records) {
@@ -112,11 +110,8 @@ export function renderTypeList(container: HTMLElement, env: TypeListEnv): void {
         setIcon(issues.createSpan({ cls: "mdbase-type-issues-icon" }), errors ? "alert-circle" : "alert-triangle");
         issues.createSpan({ text: formatNumber(typeStat.issues) });
         issues.setAttr("aria-label", issuesLabel);
-        issues.setAttr("title", issuesLabel);
       }
-      const count = flairs.createSpan({ cls: "tree-item-flair mdbase-type-count", text: notesLabel });
-      count.setAttr("aria-label", notesLabel);
-      count.setAttr("title", notesLabel);
+      flairs.createSpan({ cls: "tree-item-flair mdbase-type-count", text: notesLabel });
     }
     row.onclick = () => void env.selectType(type.filePath);
     row.onkeydown = (event) => {

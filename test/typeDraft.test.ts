@@ -27,6 +27,16 @@ test("type draft validation reports actionable field and identity errors", () =>
   assert.ok(diagnostics.some((diagnostic) => diagnostic.code === "enum_without_values"));
 });
 
+test("a missing field name is one error at its field, and the change list still names the field", () => {
+  const original = createDefaultTypeModel();
+  original.name = "task";
+  const model = structuredClone(original);
+  model.fields.push({ name: "", definition: { type: "string" } });
+  const errors = validateTypeDraft(model, { knownTypes: ["task"] }).filter((diagnostic) => diagnostic.severity === "error");
+  assert.deepEqual(errors.map((diagnostic) => [diagnostic.code, diagnostic.fieldIndex]), [["field_name_required", model.fields.length - 1]]);
+  assert.ok(describeTypeChanges(original, model).some((change) => /Unnamed field/.test(change.summary)));
+});
+
 test("type draft changes identify high-impact schema edits", () => {
   const original = createDefaultTypeModel();
   original.name = "task";

@@ -1,6 +1,6 @@
 import { plural, t } from "@lingui/core/macro";
 import type { MdbaseTypeDef } from "../../mdbaseCore";
-import type { TypeEditorModel } from "../../typeEditorTypes";
+import type { TypeEditorField, TypeEditorModel } from "../../typeEditorTypes";
 import { describeTypeChanges, type TypeDraftDiagnostic } from "../../typeDraft";
 import { describePathGlob } from "../../fieldSummary";
 import { inputRow, type WorkspaceContext } from "../shared";
@@ -21,6 +21,8 @@ export interface DesignFormEnv {
   markDirty(render?: boolean): void;
   /** The draft's errors and warnings, as the save bar counts them. */
   diagnostics(model: TypeEditorModel): TypeDraftDiagnostic[];
+  /** Expand a field, scroll to it and focus it. */
+  openField(field: TypeEditorField): void;
   /** The Name box lost focus. */
   onNameBlur(): void;
 }
@@ -139,12 +141,19 @@ export function renderDesignForm(container: HTMLElement, model: TypeEditorModel,
     const errors = diagnostics.filter((diagnostic) => diagnostic.severity === "error").length;
     const warnings = diagnostics.length - errors;
     diagnosticSummary.createEl("strong", {
-      text: t`${plural(errors, { one: "# error", other: "# errors" })} · ${plural(warnings, { one: "# warning", other: "# warnings" })}`,
+      text: [
+        errors ? plural(errors, { one: "# error", other: "# errors" }) : "",
+        warnings ? plural(warnings, { one: "# warning", other: "# warnings" }) : "",
+      ].filter(Boolean).join(" · "),
     });
     for (const diagnostic of diagnostics.slice(0, 12)) {
       const item = diagnosticSummary.createDiv({ cls: "mdbase-diagnostic-item" });
       item.setAttr("data-severity", diagnostic.severity);
-      item.createEl("code", { text: diagnostic.path });
+      const field = model.fields[diagnostic.fieldIndex ?? -1];
+      if (field) {
+        const open = item.createEl("button", { cls: "mdbase-link-button mdbase-diagnostic-place", text: diagnosticPlace(diagnostic) });
+        open.onclick = () => env.openField(field);
+      } else item.createDiv({ cls: "mdbase-diagnostic-place", text: diagnosticPlace(diagnostic) });
       item.createSpan({ text: diagnostic.message });
     }
   }
@@ -155,4 +164,12 @@ export function renderDesignForm(container: HTMLElement, model: TypeEditorModel,
       item.setAttr("data-risk", change.risk);
     }
   }
+}
+
+/** Where a problem is, in the form's own words. */
+function diagnosticPlace(diagnostic: TypeDraftDiagnostic): string {
+  if (diagnostic.code === "field_name_required" && diagnostic.path === "fields.unnamed") return t`Unnamed field`;
+  if (diagnostic.path === "type") return t({ message: "Type", context: "YAML problem location" });
+  if (diagnostic.path === "identity.displayNameKey") return t`Display field`;
+  return diagnostic.path.replace(/^(?:fields|applications)\./, "");
 }

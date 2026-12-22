@@ -105,10 +105,6 @@ msgid "{count, plural, one {One problem} other {# problems}}, such as {text}. Ru
 msgstr "{count, plural, other {문제 #개}}(예: {text})가 있습니다. 문제 탭에서 검증을 실행하여 해당 필드를 확인하세요. 노트를 수정하면 동기화됩니다."
 
 #: src/workspace/types/fieldEditor.ts
-msgid "{currentName} nested field name"
-msgstr "{currentName} 중첩 필드 이름"
-
-#: src/workspace/types/fieldEditor.ts
 msgid "{currentTarget} · missing"
 msgstr "{currentTarget} · 없음"
 
@@ -128,13 +124,10 @@ msgstr "{detail} mdbase 동기화를 여세요."
 msgid "{displayField} · missing"
 msgstr "{displayField} · 없음"
 
+#: src/workspace/types/designForm.ts
 #: src/workspace/types/typeList.ts
 msgid "{errors, plural, one {# error} other {# errors}}"
 msgstr "{errors, plural, other {오류 #개}}"
-
-#: src/workspace/types/designForm.ts
-msgid "{errors, plural, one {# error} other {# errors}} · {warnings, plural, one {# warning} other {# warnings}}"
-msgstr "{errors, plural, other {오류 #개}} · {warnings, plural, other {경고 #개}}"
 
 #: src/workspace/syncPane.ts
 msgid "{failed, plural, one {# file couldn't sync} other {# files couldn't sync}}"
@@ -159,34 +152,6 @@ msgstr "{feature}은(는) 표준 v0.3 쓰기 동작으로 표현할 수 없어 �
 #: src/modals.ts
 msgid "{fieldCount, plural, one {# field} other {# fields}}"
 msgstr "{fieldCount, plural, other {필드 #개}}"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "{fieldLabel} {constraintLabel}"
-msgstr "{fieldLabel} {constraintLabel}"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "{fieldLabel} allowed value {valueNumber}"
-msgstr "{fieldLabel} 허용 값 {valueNumber}"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "{fieldLabel} default"
-msgstr "{fieldLabel} 기본값"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "{fieldLabel} description"
-msgstr "{fieldLabel} 설명"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "{fieldLabel} pattern"
-msgstr "{fieldLabel} 패턴"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "{fieldLabel} target type"
-msgstr "{fieldLabel} 대상 타입"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "{fieldLabel} type"
-msgstr "{fieldLabel} 타입"
 
 #: src/typeContracts.ts
 msgid "{fieldReference} is {fieldType}, but the contract expects {contractType}."
@@ -251,10 +216,6 @@ msgstr "{issueCount, plural, other {문제 #개}}"
 #: src/workspace/issuesPane.ts
 msgid "{issueCount, plural, one {# issue} other {# issues}} · {allFiles, plural, one {# file} other {# files}}"
 msgstr "{issueCount, plural, other {문제 #개}} · {allFiles, plural, other {파일 #개}}"
-
-#: src/workspaceView.ts
-msgid "{issueCount} issues"
-msgstr "문제 {issueCount}개"
 
 #: src/workspace/types/fieldEditor.ts
 msgid "{label} actions"
@@ -430,10 +391,6 @@ msgid "{sent, plural, one {# file sent} other {# files sent}}"
 msgstr "{sent, plural, other {파일 #개 보냄}}"
 
 #: src/workspace/issuesPane.ts
-msgid "{severityLabel} · {field}"
-msgstr "{severityLabel} · {field}"
-
-#: src/workspace/issuesPane.ts
 msgid "{shown} of {filteredCount, plural, one {# issue} other {# issues}} · {filteredFiles, plural, one {# file} other {# files}}"
 msgstr "{filteredCount, plural, other {문제 #개}} 중 {shown}개 · {filteredFiles, plural, other {파일 #개}}"
 
@@ -529,6 +486,7 @@ msgstr "{typeNames} · 검사하지 않음"
 msgid "{unresolved, plural, one {Synced. # edit made on two devices at once is worth a look.} other {Synced. # edits made on two devices at once are worth a look.}}"
 msgstr "{unresolved, plural, other {동기화되었습니다. 두 기기에서 동시에 이루어진 편집 #개를 확인하는 것이 좋습니다.}}"
 
+#: src/workspace/types/designForm.ts
 #: src/workspace/types/typeList.ts
 msgid "{warnings, plural, one {# warning} other {# warnings}}"
 msgstr "{warnings, plural, other {경고 #개}}"
@@ -1089,7 +1047,6 @@ msgid "Checking your files: catching up with changes from other devices"
 msgstr "파일 확인 중: 다른 기기의 변경 사항을 가져오는 중"
 
 #: src/fieldSummary.ts
-#: src/workspace/types/fieldEditor.ts
 msgid "Choice"
 msgstr "선택"
 
@@ -1538,6 +1495,7 @@ msgstr "오류"
 
 #: src/typeDraft.ts
 #: src/typeModel.ts
+#: src/workspace/types/fieldEditor.ts
 msgid "Every field needs a name."
 msgstr "모든 필드에 이름이 필요합니다."
 
@@ -1597,10 +1555,6 @@ msgstr "복구 초안을 {path}(으)로 내보냈습니다. 원본 초안도 그
 msgid "field"
 msgstr "필드"
 
-#: src/workspace/types/fieldEditor.ts
-msgid "Field"
-msgstr "필드"
-
 #: src/validation.ts
 msgid "Field ''{field}'' must reference type ''{targetType}''"
 msgstr "필드 ''{field}''은(는) 타입 ''{targetType}''을(를) 참조해야 합니다"
@@ -1640,10 +1594,6 @@ msgstr "필드 ''{fieldPath}''은(는) 다음 중 하나여야 합니다: {allow
 #: src/validation.ts
 msgid "Field ''{fieldPath}'' references a missing note"
 msgstr "필드 ''{fieldPath}''이(가) 없는 노트를 참조합니다"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "Field {fieldNumber} name"
-msgstr "필드 {fieldNumber} 이름"
 
 #: src/workspace/types/contractEditor.ts
 msgid "Field mappings"
@@ -2021,7 +1971,6 @@ msgid "Line {line}"
 msgstr "{line}행"
 
 #: src/fieldSummary.ts
-#: src/workspace/types/fieldEditor.ts
 msgid "Link"
 msgstr "링크"
 
@@ -2037,10 +1986,6 @@ msgstr "잘못된 타입에 대한 링크"
 #: src/typeContracts.ts
 msgid "List"
 msgstr "목록"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "List item"
-msgstr "목록 항목"
 
 #: src/workspace/types/fieldEditor.ts
 msgid "List items"
@@ -2130,10 +2075,6 @@ msgstr "mdbase에서 계정의 해당 컬렉션을 찾지 못했습니다."
 #: src/sync/words.ts
 msgid "mdbase couldn't find that collection in your account. Check the link and the account you're signed in to."
 msgstr "mdbase에서 계정의 해당 컬렉션을 찾지 못했습니다. 링크와 로그인한 계정을 확인하세요."
-
-#: src/workspaceView.ts
-msgid "mdbase destinations"
-msgstr "mdbase 대상"
 
 #: src/sync/words.ts
 msgid "mdbase didn't answer."
@@ -2848,10 +2789,6 @@ msgstr "각 노트의 해당 프런트매터 필드만 변경됩니다. 검증 �
 msgid "Open {path}"
 msgstr "{path} 열기"
 
-#: src/workspace/issuesPane.ts
-msgid "Open {path} at {field}"
-msgstr "{path}의 {field} 열기"
-
 #: src/workspace/syncPane.ts
 msgid "Open approval page"
 msgstr "승인 페이지 열기"
@@ -3254,10 +3191,6 @@ msgstr "공유"
 #: src/workspace/types/impact.ts
 msgid "Show 200 of {total}"
 msgstr "전체 {total}개 중 200개 표시"
-
-#: src/workspace/syncPane.ts
-msgid "Show activity"
-msgstr "활동 표시"
 
 #: src/workspace/types/impact.ts
 msgid "Show all {total}"
@@ -4005,6 +3938,7 @@ msgctxt "field property label"
 msgid "Type"
 msgstr "타입"
 
+#: src/workspace/types/designForm.ts
 #: src/workspace/types/yamlSource.ts
 msgctxt "YAML problem location"
 msgid "Type"
@@ -4116,6 +4050,7 @@ msgstr "컬렉션의 잠금을 해제하는 중입니다."
 msgid "Unlocking…"
 msgstr "잠금 해제 중…"
 
+#: src/typeDraft.ts
 #: src/workspace/types/designForm.ts
 #: src/workspace/types/fieldEditor.ts
 msgid "Unnamed field"

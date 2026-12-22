@@ -85,7 +85,6 @@ export class IssuesPane {
     // Obsidian's own search field markup, so it gets the magnifier and clear button.
     const searchBox = controls.createDiv({ cls: "search-input-container mdbase-issue-search" });
     const query = searchBox.createEl("input", { type: "search" });
-    query.setAttr("aria-label", t`Filter issues`);
     query.setAttr("data-focus-key", "issue-search");
     query.placeholder = t`Filter issues`;
     query.value = this.issueQuery;
@@ -147,7 +146,7 @@ export class IssuesPane {
       header.tabIndex = 0;
       header.setAttr("title", t`Open ${path}`);
       setIcon(name.createSpan({ cls: "mdbase-issue-file-icon" }), "file-text");
-      name.createSpan({ cls: "mdbase-issue-file-path", text: path });
+      noteLabel(name, path);
       const open = () => void this.ctx.host.openFileByPath(path);
       header.onclick = open;
       header.onkeydown = (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); } };
@@ -156,10 +155,13 @@ export class IssuesPane {
         .setAttr("aria-label", plural(issueCount, { one: "# issue", other: "# issues" }));
       const matches = group.createDiv({ cls: "search-result-file-matches" });
       for (const issue of fileIssues) {
-        const row = matches.createDiv({ cls: "search-result-file-match mdbase-issue-row" });
-        const severityLabel = issue.severity === "warn" ? t`Warning` : t`Error`;
-        const field = issue.field;
-        this.fillIssueRow(row, issue, field ? t`${severityLabel} · ${field}` : severityLabel);
+        const row = this.issueRow(matches, issue);
+        severityIcon(row, issue.severity);
+        const place = row.createEl("button", { cls: "mdbase-link-button mdbase-issue-place" });
+        place.setText(issue.field ?? (issue.severity === "warn" ? t`Warning` : t`Error`));
+        row.createDiv({ cls: "mdbase-issue-message", text: issue.message });
+        this.renderFixes(row, issue);
+        this.renderEditRuleButton(row, issue);
       }
     }
   }
@@ -168,10 +170,10 @@ export class IssuesPane {
   private renderIssuesByRule(document: HTMLElement, issues: MdbaseIssue[]): void {
     for (const rule of groupIssuesByRule(issues)) {
       const first = rule.issues[0];
-      const { group, name: title, flair } = this.resultGroup(document);
+      const { group, header, name: title, flair } = this.resultGroup(document);
       title.addClass("mdbase-issue-rule-title");
-      title.createSpan({ cls: "mdbase-issue-indicator", attr: { "data-severity": first.severity, "aria-hidden": "true" } });
-      title.createSpan({ cls: "mdbase-issue-file-path", text: issueRuleLabel(first) });
+      severityIcon(title, first.severity);
+      title.createSpan({ cls: "mdbase-issue-rule-name", text: issueRuleLabel(first) });
       const files = new Set(rule.issues.map((issue) => issue.path)).size;
       const actions = flair.createDiv({ cls: "mdbase-issue-row-actions" });
       flair.createSpan({ cls: "tree-item-flair mdbase-issue-file-count", text: formatNumber(files) })
@@ -181,14 +183,21 @@ export class IssuesPane {
       const fixable = fixLabel ? rule.issues.filter((issue) => issue.code === first.code && this.ctx.host.getQuickFixLabel(issue) !== null) : [];
       const fixableNotes = new Set(fixable.map((issue) => issue.path)).size;
       if (fixLabel && fixableNotes > 1) {
+        header.addClass("has-bulk-fix");
         const bulk = actions.createEl("button", { text: t`${fixLabel} · ${plural(fixableNotes, { one: "# note", other: "# notes" })}` });
         bulk.disabled = this.ctx.busy;
         bulk.onclick = () => void this.applyBulkQuickFix(fixLabel, fixable);
       }
+      // The same problem in every note is said once, above them.
+      const shared = rule.issues.every((issue) => issue.message === first.message);
+      if (shared) group.createDiv({ cls: "mdbase-issue-rule-message", text: first.message });
       const matches = group.createDiv({ cls: "search-result-file-matches" });
       for (const issue of rule.issues) {
-        const row = matches.createDiv({ cls: "search-result-file-match mdbase-issue-row" });
-        this.fillIssueRow(row, issue, issue.path, true);
+        const row = this.issueRow(matches, issue);
+        row.addClass(shared ? "is-note" : "is-note-with-message");
+        noteLabel(row.createEl("button", { cls: "mdbase-link-button mdbase-issue-place" }), issue.path);
+        if (!shared) row.createDiv({ cls: "mdbase-issue-message", text: issue.message });
+        this.renderFixes(row, issue);
       }
     }
   }
@@ -202,28 +211,24 @@ export class IssuesPane {
     return { group, header, name, flair };
   }
 
-  private fillIssueRow(row: HTMLElement, issue: MdbaseIssue, context: string, contextOpensFile = false): void {
+  /** A row that opens its note at the problem, wherever it is clicked. */
+  private issueRow(matches: HTMLElement, issue: MdbaseIssue): HTMLElement {
+    const row = matches.createDiv({ cls: "search-result-file-match mdbase-issue-row" });
     row.setAttr("data-severity", issue.severity);
-    row.createSpan({ cls: "mdbase-issue-indicator" }).setAttr("aria-hidden", "true");
-    const { path, field } = issue;
     const technical = typeof issue.details?.technical_message === "string" ? issue.details.technical_message : "";
     row.setAttr("title", technical ? `${issue.code}: ${technical}` : issue.code);
-    const metadata = row.createDiv({ cls: "mdbase-issue-metadata" });
-    if (contextOpensFile) {
-      const open = metadata.createEl("button", { cls: "mdbase-link-button mdbase-issue-context", text: context });
-      open.setAttr("title", field ? t`Open ${path} at ${field}` : t`Open ${path}`);
-      open.onclick = () => void this.ctx.host.openFileByPath(issue.path, issue.field);
-    } else {
-      metadata.createDiv({ cls: "mdbase-issue-context", text: context });
-    }
-    row.createDiv({ cls: "mdbase-issue-row-message", text: issue.message });
+    row.onclick = (event) => {
+      if ((event.target as HTMLElement).closest("button:not(.mdbase-issue-place)")) return;
+      // Selecting the message to copy it isn't asking to leave.
+      const selection = row.ownerDocument.getSelection();
+      if (selection && !selection.isCollapsed && row.contains(selection.anchorNode)) return;
+      void this.ctx.host.openFileByPath(issue.path, issue.field);
+    };
+    return row;
+  }
+
+  private renderFixes(row: HTMLElement, issue: MdbaseIssue): void {
     const actions = row.createDiv({ cls: "mdbase-issue-row-actions" });
-    // The file header already opens the note; a row action is only useful when it lands on the field.
-    if (!contextOpensFile && field) {
-      const open = this.ctx.iconButton(actions, "arrow-up-right", t`Open ${path} at ${field}`, `open-${path}-${field}`);
-      open.onclick = () => void this.ctx.host.openFileByPath(issue.path, issue.field);
-    }
-    if (!contextOpensFile) this.renderEditRuleButton(actions, issue);
     const quickFixLabel = this.ctx.host.getQuickFixLabel(issue);
     if (quickFixLabel) {
       const fix = actions.createEl("button", { text: quickFixLabel });
@@ -255,6 +260,7 @@ export class IssuesPane {
       field ? t`Edit ${field} in ${typeNameLabel}` : t`Edit type ${typeNameLabel}`,
       `edit-${issue.path}-${typeNameLabel}-${field ?? ""}`,
     );
+    edit.addClass("mdbase-issue-edit-rule");
     edit.onclick = () => void this.ctx.openTypeField(typeDef.filePath, issue.field);
   }
 
@@ -273,3 +279,16 @@ export class IssuesPane {
 
 }
 
+/** The same shapes and colours the type list uses for its counts. */
+function severityIcon(container: HTMLElement, severity: MdbaseIssue["severity"]): void {
+  const icon = container.createSpan({ cls: "mdbase-issue-severity" });
+  icon.setAttr("data-severity", severity);
+  setIcon(icon, severity === "warn" ? "alert-triangle" : "alert-circle");
+}
+
+/** A note by name, then its folder, so a deep path never hides which note it is. */
+function noteLabel(container: HTMLElement, path: string): void {
+  const slash = path.lastIndexOf("/");
+  container.createSpan({ cls: "mdbase-issue-note-name", text: path.slice(slash + 1).replace(/\.md$/i, "") });
+  if (slash > 0) container.createSpan({ cls: "mdbase-issue-note-folder", text: path.slice(0, slash) });
+}

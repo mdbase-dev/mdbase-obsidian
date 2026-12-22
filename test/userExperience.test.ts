@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ValidationState } from "../src/validationState";
 import type { MdbaseConfig } from "../src/mdbaseCore";
-import { coerceFieldInput } from "../src/noteCreation";
+import { coerceFieldInput, resolveFilenameForType } from "../src/noteCreation";
 import { validateCollection } from "../src/validation";
 import { safeNotePath } from "../src/createTypedNoteModal";
 import { safePackPath, planPack, applyPack, recoverPackInstall, sha256, plainCaution, installedPackVersions, installedStatus, type CatalogPack } from "../src/contractCatalog";
@@ -21,6 +21,14 @@ test("validation starts unchecked, records coverage, and invalidates schema and 
   state.changed(); assert.equal(state.isChecked("b"), false);
   state.cancelled = true;
   assert.match(state.summary(["a", "b"]), /results incomplete/);
+});
+
+test("an untitled note's suggested file name uses the date where the person is, not UTC's", (t) => {
+  const zone = process.env.TZ;
+  t.after(() => { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; });
+  process.env.TZ = "Australia/Sydney";
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-21T22:30:00Z") });
+  assert.equal(resolveFilenameForType({ name: "plant" } as never, {}), "plant-2026-12-22.md");
 });
 
 test("numeric creation inputs reject truncation, infinity, unsafe integers and blank values", () => {

@@ -105,10 +105,6 @@ msgid "{count, plural, one {One problem} other {# problems}}, such as {text}. Ru
 msgstr "{count, plural, other {# 个问题}}，例如 {text}。在“问题”选项卡中运行验证以查看涉及的字段。修复笔记后即可同步。"
 
 #: src/workspace/types/fieldEditor.ts
-msgid "{currentName} nested field name"
-msgstr "{currentName} 嵌套字段名称"
-
-#: src/workspace/types/fieldEditor.ts
 msgid "{currentTarget} · missing"
 msgstr "{currentTarget} · 缺失"
 
@@ -128,13 +124,10 @@ msgstr "{detail} 打开 mdbase 同步。"
 msgid "{displayField} · missing"
 msgstr "{displayField} · 缺失"
 
+#: src/workspace/types/designForm.ts
 #: src/workspace/types/typeList.ts
 msgid "{errors, plural, one {# error} other {# errors}}"
 msgstr "{errors, plural, other {# 个错误}}"
-
-#: src/workspace/types/designForm.ts
-msgid "{errors, plural, one {# error} other {# errors}} · {warnings, plural, one {# warning} other {# warnings}}"
-msgstr "{errors, plural, other {# 个错误}} · {warnings, plural, other {# 个警告}}"
 
 #: src/workspace/syncPane.ts
 msgid "{failed, plural, one {# file couldn't sync} other {# files couldn't sync}}"
@@ -159,34 +152,6 @@ msgstr "{feature} 无法表示为规范的 v0.3 写入行为，已尽可能保�
 #: src/modals.ts
 msgid "{fieldCount, plural, one {# field} other {# fields}}"
 msgstr "{fieldCount, plural, other {# 个字段}}"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "{fieldLabel} {constraintLabel}"
-msgstr "{fieldLabel} {constraintLabel}"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "{fieldLabel} allowed value {valueNumber}"
-msgstr "{fieldLabel} 允许值 {valueNumber}"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "{fieldLabel} default"
-msgstr "{fieldLabel} 默认值"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "{fieldLabel} description"
-msgstr "{fieldLabel} 描述"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "{fieldLabel} pattern"
-msgstr "{fieldLabel} 模式"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "{fieldLabel} target type"
-msgstr "{fieldLabel} 目标类型"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "{fieldLabel} type"
-msgstr "{fieldLabel} 类型"
 
 #: src/typeContracts.ts
 msgid "{fieldReference} is {fieldType}, but the contract expects {contractType}."
@@ -251,10 +216,6 @@ msgstr "{issueCount, plural, other {# 个问题}}"
 #: src/workspace/issuesPane.ts
 msgid "{issueCount, plural, one {# issue} other {# issues}} · {allFiles, plural, one {# file} other {# files}}"
 msgstr "{issueCount, plural, other {# 个问题}} · {allFiles, plural, other {# 个文件}}"
-
-#: src/workspaceView.ts
-msgid "{issueCount} issues"
-msgstr "{issueCount} 个问题"
 
 #: src/workspace/types/fieldEditor.ts
 msgid "{label} actions"
@@ -430,10 +391,6 @@ msgid "{sent, plural, one {# file sent} other {# files sent}}"
 msgstr "{sent, plural, other {已发送 # 个文件}}"
 
 #: src/workspace/issuesPane.ts
-msgid "{severityLabel} · {field}"
-msgstr "{severityLabel} · {field}"
-
-#: src/workspace/issuesPane.ts
 msgid "{shown} of {filteredCount, plural, one {# issue} other {# issues}} · {filteredFiles, plural, one {# file} other {# files}}"
 msgstr "{filteredFiles, plural, other {# 个文件}}中有 {filteredCount, plural, other {# 个问题}} · 显示 {shown} 个"
 
@@ -529,6 +486,7 @@ msgstr "{typeNames} · 未检查"
 msgid "{unresolved, plural, one {Synced. # edit made on two devices at once is worth a look.} other {Synced. # edits made on two devices at once are worth a look.}}"
 msgstr "{unresolved, plural, other {已同步。# 项在两台设备上同时进行的编辑值得检查。}}"
 
+#: src/workspace/types/designForm.ts
 #: src/workspace/types/typeList.ts
 msgid "{warnings, plural, one {# warning} other {# warnings}}"
 msgstr "{warnings, plural, other {# 个警告}}"
@@ -1089,7 +1047,6 @@ msgid "Checking your files: catching up with changes from other devices"
 msgstr "正在检查文件：正在获取其他设备的更改"
 
 #: src/fieldSummary.ts
-#: src/workspace/types/fieldEditor.ts
 msgid "Choice"
 msgstr "选项"
 
@@ -1538,6 +1495,7 @@ msgstr "错误"
 
 #: src/typeDraft.ts
 #: src/typeModel.ts
+#: src/workspace/types/fieldEditor.ts
 msgid "Every field needs a name."
 msgstr "每个字段都需要名称。"
 
@@ -1597,10 +1555,6 @@ msgstr "已将恢复草稿导出到 {path}。原草稿仍予以保留。"
 msgid "field"
 msgstr "字段"
 
-#: src/workspace/types/fieldEditor.ts
-msgid "Field"
-msgstr "字段"
-
 #: src/validation.ts
 msgid "Field ''{field}'' must reference type ''{targetType}''"
 msgstr "字段“{field}”必须引用类型“{targetType}”"
@@ -1640,10 +1594,6 @@ msgstr "字段“{fieldPath}”必须为以下值之一：{allowed}"
 #: src/validation.ts
 msgid "Field ''{fieldPath}'' references a missing note"
 msgstr "字段“{fieldPath}”引用了不存在的笔记"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "Field {fieldNumber} name"
-msgstr "字段 {fieldNumber} 的名称"
 
 #: src/workspace/types/contractEditor.ts
 msgid "Field mappings"
@@ -2021,7 +1971,6 @@ msgid "Line {line}"
 msgstr "第 {line} 行"
 
 #: src/fieldSummary.ts
-#: src/workspace/types/fieldEditor.ts
 msgid "Link"
 msgstr "链接"
 
@@ -2037,10 +1986,6 @@ msgstr "链接到错误的类型"
 #: src/typeContracts.ts
 msgid "List"
 msgstr "列表"
-
-#: src/workspace/types/fieldEditor.ts
-msgid "List item"
-msgstr "列表项"
 
 #: src/workspace/types/fieldEditor.ts
 msgid "List items"
@@ -2130,10 +2075,6 @@ msgstr "mdbase 在你的账户中找不到该集合。"
 #: src/sync/words.ts
 msgid "mdbase couldn't find that collection in your account. Check the link and the account you're signed in to."
 msgstr "mdbase 在你的账户中找不到该集合。请检查链接和当前登录的账户。"
-
-#: src/workspaceView.ts
-msgid "mdbase destinations"
-msgstr "mdbase 目标"
 
 #: src/sync/words.ts
 msgid "mdbase didn't answer."
@@ -2848,10 +2789,6 @@ msgstr "每篇笔记中只有受影响的 frontmatter 字段会更改。验证�
 msgid "Open {path}"
 msgstr "打开 {path}"
 
-#: src/workspace/issuesPane.ts
-msgid "Open {path} at {field}"
-msgstr "打开 {path} 中的 {field}"
-
 #: src/workspace/syncPane.ts
 msgid "Open approval page"
 msgstr "打开批准页面"
@@ -3254,10 +3191,6 @@ msgstr "共享"
 #: src/workspace/types/impact.ts
 msgid "Show 200 of {total}"
 msgstr "显示 {total} 项中的 200 项"
-
-#: src/workspace/syncPane.ts
-msgid "Show activity"
-msgstr "显示活动"
 
 #: src/workspace/types/impact.ts
 msgid "Show all {total}"
@@ -4005,6 +3938,7 @@ msgctxt "field property label"
 msgid "Type"
 msgstr "类型"
 
+#: src/workspace/types/designForm.ts
 #: src/workspace/types/yamlSource.ts
 msgctxt "YAML problem location"
 msgid "Type"
@@ -4116,6 +4050,7 @@ msgstr "正在解锁集合。"
 msgid "Unlocking…"
 msgstr "正在解锁…"
 
+#: src/typeDraft.ts
 #: src/workspace/types/designForm.ts
 #: src/workspace/types/fieldEditor.ts
 msgid "Unnamed field"
